@@ -40,17 +40,53 @@ export function mapBackendMigrationToUi(m) {
   else if (lifecycle === 'DISCOVERING') progress = 20;
 
   let activeStep = '1';
-  if (currentStep >= 5 && currentStep <= 8) activeStep = '5-8';
-  else if (currentStep >= 1 && currentStep <= 11) activeStep = String(currentStep);
+  let completedStep = 0;
 
-  const completedStep =
-    lifecycle === 'COMPLETED'
-      ? 11
-      : lifecycle === 'PLANNING'
-        ? 3
-        : lifecycle === 'APPROVED'
-          ? 4
-          : Math.max(0, currentStep - 1);
+  if (lifecycle === 'COMPLETED') {
+    completedStep = 9;
+    activeStep = '9';
+  } else if (lifecycle === 'VALIDATING' || currentStep === 10) {
+    completedStep = 7;
+    activeStep = '8';
+  } else if (lifecycle === 'RUNNING' || (currentStep >= 5 && currentStep <= 9)) {
+    completedStep = 5;
+    activeStep = '6';
+  } else if (lifecycle === 'APPROVED') {
+    completedStep = 5;
+    activeStep = '6';
+  } else if (lifecycle === 'PLANNING' || currentStep === 4) {
+    completedStep = 4;
+    activeStep = '5';
+  } else if (currentStep === 3) {
+    completedStep = 2;
+    activeStep = '3';
+  } else if (lifecycle === 'DISCOVERING' || currentStep === 2) {
+    completedStep = 1;
+    activeStep = '2';
+  } else if (lifecycle === 'FAILED' || lifecycle === 'CANCELLED') {
+    if (currentStep >= 11) {
+      completedStep = 8;
+      activeStep = '9';
+    } else if (currentStep === 10) {
+      completedStep = 7;
+      activeStep = '8';
+    } else if (currentStep >= 5) {
+      completedStep = 5;
+      activeStep = '6';
+    } else if (currentStep === 4) {
+      completedStep = 4;
+      activeStep = '5';
+    } else if (currentStep === 3) {
+      completedStep = 2;
+      activeStep = '3';
+    } else if (currentStep === 2) {
+      completedStep = 1;
+      activeStep = '2';
+    } else {
+      completedStep = 0;
+      activeStep = '1';
+    }
+  }
 
   const scopeTablesCount = Array.isArray(m.scope?.tables) ? m.scope.tables.length : 0;
 

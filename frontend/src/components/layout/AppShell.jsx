@@ -103,12 +103,9 @@ export function AppShell({
 
   const getStepState = (item) => {
     if (!activeMigration) return 'pending';
-    if (route === item.id) return 'active';
     if (item.order <= activeMigration.completedStep) return 'done';
-    if (
-      (activeMigration.activeStep === '5-8' && item.id === 'execute') ||
-      (activeMigration.activeStep === String(item.order))
-    ) {
+    if (route === item.id) return 'active';
+    if (activeMigration.activeStep === String(item.order)) {
       return 'active';
     }
     return 'pending';
