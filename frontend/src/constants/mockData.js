@@ -934,12 +934,3 @@ export const LIVE_LOGS = [
   '21:57:31 LOAD orders P06 ok · 25.8 M rows · 52 s',
   '21:55:07 EXTRACT order_items P29 ok · 24.4 M rows',
 ];
-
-export const CONNECTIONS_LIST = [
-  { id: 'conn-1', name: 'sales-sql-prod-01', engine: 'SQL Server 2019', role: 'Source · Read-only', secretRef: 'secret://vault/prod/sales-sql-prod-01', host: 'sales-sql-prod-01.corp.internal:1433', status: 'Healthy · 14 ms', lastTested: '2 min ago' },
-  { id: 'conn-2', name: 'wh-analytics', engine: 'Snowflake', role: 'Destination · Loader', secretRef: 'secret://vault/prod/wh-analytics', host: 'xy48291.us-east-1.snowflakecomputing.com', status: 'Healthy · 38 ms', lastTested: '2 min ago' },
-  { id: 'conn-3', name: 'dbx-unity-prod', engine: 'Databricks', role: 'Destination · Delta', secretRef: 'secret://vault/prod/dbx-unity-prod', host: 'adb-7491029.azuredatabricks.net', status: 'Healthy · 41 ms', lastTested: '18 min ago' },
-  { id: 'conn-4', name: 'pg-billing-primary', engine: 'PostgreSQL 15', role: 'Source · CDC slot', secretRef: 'secret://vault/prod/pg-billing-primary', host: 'pg-billing.prod.internal:5432', status: 'Healthy · 9 ms', lastTested: '4 s ago' },
-  { id: 'conn-5', name: 'ora-erp-prod', engine: 'Oracle 19c', role: 'Source · Read-only', secretRef: 'secret://vault/prod/ora-erp-prod', host: 'ora-erp.corp.internal:1521/ERPPROD', status: 'Discovering', lastTested: '8 min ago' },
-  { id: 'conn-6', name: 's3-migration-staging', engine: 'Object Storage (S3)', role: 'Intermediate Staging', secretRef: 'secret://vault/prod/s3-migration-data', host: 's3://migration-data (us-east-1)', status: 'Healthy · writable', lastTested: '1 min ago' },
-];

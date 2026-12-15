@@ -15,6 +15,15 @@ export function getRequestLoadingMessage(config) {
   const method = (config?.method || 'get').toLowerCase();
 
   if (url.includes('/health')) return 'Checking platform health...';
+  if (url.includes('/connectors/env-secrets')) return 'Loading environment secrets...';
+  if (url.includes('/connectors/sync-env')) return 'Syncing .env connectors...';
+  if (/\/connectors\/[^/]+\/test/.test(url)) return 'Testing connector...';
+  if (url.includes('/connectors')) {
+    if (method === 'post') return 'Saving connector...';
+    if (method === 'patch') return 'Updating connector...';
+    if (method === 'delete') return 'Deleting connector...';
+    return 'Loading connectors...';
+  }
   if (url.includes('/pathways')) return 'Loading connector pathways...';
   if (url.includes('/connections/test')) return 'Testing migration connections...';
   if (url.includes('/discovery')) return 'Running metadata discovery...';

@@ -72,6 +72,8 @@ class Migration(Base):
     migrate_data: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     cloud_target: Mapped[str] = mapped_column(String(32), nullable=False, default="azure")
     template_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    destination_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default=MigrationStatus.CREATED.value)
     current_step: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -336,3 +338,24 @@ class QuarantineRecord(Base):
     quarantine_uri: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="HELD")  # HELD, PROMOTED, DISCARDED
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ConnectorConnection(Base):
+    """Named, reusable source/destination connector configurations persisted in DB."""
+
+    __tablename__ = "connectors"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    connector_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="source")  # source | destination | both
+    cloud_target: Mapped[str] = mapped_column(String(32), nullable=False, default="azure")
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    source_origin: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")  # env | manual
+    last_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )

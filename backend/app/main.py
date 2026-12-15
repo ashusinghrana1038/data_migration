@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from backend.app.api import (
+    routes_connectors,
     routes_discovery,
     routes_execution,
     routes_knowledge_base,
@@ -67,6 +68,7 @@ def create_app() -> FastAPI:
             "pathways": get_pathway_registry().list_pathways(),
         }
 
+    app.include_router(routes_connectors.router, prefix=prefix)
     app.include_router(routes_migrations.router, prefix=prefix)
     app.include_router(routes_discovery.router, prefix=prefix)
     app.include_router(routes_discovery.catalog_router, prefix=prefix)

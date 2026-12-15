@@ -20,6 +20,8 @@ class MigrationCreateRequest(BaseModel):
     migrate_data: bool = True
     cloud_target: Literal["aws", "azure"] = "azure"
     template_id: str | None = None
+    source_connection_id: str | None = None
+    destination_connection_id: str | None = None
     auto_prepare: bool = False
 
 
@@ -27,6 +29,8 @@ class MigrationUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     source_config: dict[str, Any] | None = None
     destination_config: dict[str, Any] | None = None
+    source_connection_id: str | None = None
+    destination_connection_id: str | None = None
     scope: dict[str, Any] | None = None
     migration_type: Literal["full", "incremental"] | None = None
     migrate_schema: bool | None = None
@@ -47,6 +51,8 @@ class MigrationResponse(BaseModel):
     migrate_data: bool
     cloud_target: str
     template_id: str | None = None
+    source_connection_id: str | None = None
+    destination_connection_id: str | None = None
     status: str
     current_step: int
     error_message: str | None = None
@@ -94,3 +100,37 @@ class ActionAcceptedResponse(BaseModel):
     status: str
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConnectorCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    connector_type: str = Field(..., min_length=1, max_length=64)
+    role: Literal["source", "destination", "both"] = "source"
+    cloud_target: Literal["aws", "azure"] = "azure"
+    config: dict[str, Any] = Field(default_factory=dict)
+    source_origin: Literal["env", "manual"] = "manual"
+
+
+class ConnectorUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    connector_type: str | None = Field(default=None, min_length=1, max_length=64)
+    role: Literal["source", "destination", "both"] | None = None
+    cloud_target: Literal["aws", "azure"] | None = None
+    config: dict[str, Any] | None = None
+
+
+class ConnectorResponse(BaseModel):
+    id: str
+    name: str
+    connector_type: str
+    role: str
+    cloud_target: str
+    config: dict[str, Any]
+    source_origin: str
+    has_secret: bool = False
+    secret_mode: str = "none"
+    last_status: str | None = None
+    last_error: str | None = None
+    last_tested_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime

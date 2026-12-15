@@ -37,13 +37,26 @@ def init_db(database_url: str | None = None) -> Engine:
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     Base.metadata.create_all(bind=_engine)
 
-    # Lightweight additive column check for existing local dev databases
+    # Lightweight additive/cleanup column checks for existing local dev databases
     insp = inspect(_engine)
     if insp.has_table("migrations"):
         cols = {c["name"] for c in insp.get_columns("migrations")}
         with _engine.begin() as conn:
             if "template_id" not in cols:
                 conn.execute(text("ALTER TABLE migrations ADD COLUMN template_id VARCHAR(36)"))
+            if "source_connection_id" not in cols:
+                conn.execute(text("ALTER TABLE migrations ADD COLUMN source_connection_id VARCHAR(36)"))
+            if "destination_connection_id" not in cols:
+                conn.execute(text("ALTER TABLE migrations ADD COLUMN destination_connection_id VARCHAR(36)"))
+            if "transformation_rules" in cols:
+                conn.execute(text("ALTER TABLE migrations DROP COLUMN transformation_rules"))
+
+    # Auto-seed default Snowflake / Databricks connectors from .env if connectors table is empty
+    from backend.app.api.routes_connectors import seed_env_connectors_if_empty
+
+    with _SessionLocal() as db:
+        seed_env_connectors_if_empty(db)
+
     return _engine
 
 

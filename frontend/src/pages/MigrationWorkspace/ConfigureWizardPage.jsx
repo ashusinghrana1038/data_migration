@@ -1,18 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AWS_CONFIG_TYPE } from '../../BaseUrls';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
+import { formatSystemName } from '../../utils/migrationMapper';
 
 export function ConfigureWizardPage({
   migration,
   pathwaysInfo,
+  connectors: initialConnectors = [],
   onNavigate,
   onMigrationCreated,
   onMigrationUpdated,
 }) {
   const isEditing = Boolean(migration?.id);
   const [subStep, setSubStep] = useState(1);
+  const [fetchedConnectors, setFetchedConnectors] = useState(null);
+  const availableConnectors = useMemo(
+    () => fetchedConnectors ?? initialConnectors,
+    [fetchedConnectors, initialConnectors],
+  );
   const [catalogDbs, setCatalogDbs] = useState([]);
   const [catalogSchemas, setCatalogSchemas] = useState([]);
   const [catalogTables, setCatalogTables] = useState([]);
@@ -27,6 +34,12 @@ export function ConfigureWizardPage({
     migration?.cloud_target || (AWS_CONFIG_TYPE ? 'aws' : 'azure'),
   );
   const [useEnvDefaults, setUseEnvDefaults] = useState(true);
+  const [sourceConnectionId, setSourceConnectionId] = useState(
+    migration?.source_connection_id || '',
+  );
+  const [destinationConnectionId, setDestinationConnectionId] = useState(
+    migration?.destination_connection_id || '',
+  );
 
   // Source config fields (Snowflake defaults)
   const [srcAccount, setSrcAccount] = useState(migration?.source_config?.account || '');
@@ -34,7 +47,7 @@ export function ConfigureWizardPage({
   const [srcWarehouse, setSrcWarehouse] = useState(migration?.source_config?.warehouse || '');
   const [srcRole, setSrcRole] = useState(migration?.source_config?.role || '');
   const [srcPasswordRef, setSrcPasswordRef] = useState(
-    migration?.source_config?.password || 'env:SNOWFLAKE_PASSWORD',
+    migration?.source_config?.password || '',
   );
   const [sourceDb, setSourceDb] = useState(
     migration?.scope?.database || migration?.source_config?.database || '',
@@ -43,44 +56,96 @@ export function ConfigureWizardPage({
   // Destination config fields (Databricks defaults)
   const [dstHost, setDstHost] = useState(migration?.destination_config?.host || '');
   const [dstTokenRef, setDstTokenRef] = useState(
-    migration?.destination_config?.token || 'env:DATABRICKS_TOKEN',
+    migration?.destination_config?.token || '',
   );
   const [dstCatalog, setDstCatalog] = useState(migration?.destination_config?.catalog || '');
   const [dstWarehouseId, setDstWarehouseId] = useState(
     migration?.destination_config?.sql_warehouse_id || '',
   );
-  const appliedSourceDefaults = useRef(new Set());
-  const appliedDestinationDefaults = useRef(new Set());
+  const userTouchedSource = useRef(false);
+  const userTouchedDest = useRef(false);
+
+  const applySourceConnector = useCallback((conn) => {
+    if (!conn) {
+      setSourceConnectionId('');
+      setSrcAccount('');
+      setSrcUser('');
+      setSrcWarehouse('');
+      setSrcRole('');
+      setSourceDb('');
+      setSrcPasswordRef('');
+      return;
+    }
+    const cfg = conn.config || {};
+    setSourceConnectionId(conn.id);
+    setSourceType(conn.connector_type || 'snowflake');
+    setSourceDb(cfg.database || '');
+  }, []);
+
+  const applyDestinationConnector = useCallback((conn) => {
+    if (!conn) {
+      setDestinationConnectionId('');
+      setDstHost('');
+      setDstCatalog('');
+      setDstWarehouseId('');
+      setDstTokenRef('');
+      return;
+    }
+    setDestinationConnectionId(conn.id);
+    setDestType(conn.connector_type || 'databricks');
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await migrationApi.listConnectors({}, { skipLoader: true });
+        if (!cancelled && Array.isArray(list)) {
+          setFetchedConnectors(list);
+        }
+      } catch {
+        // ignore if backend offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const savedSourceConnectors = useMemo(
+    () => availableConnectors.filter((c) => c.role === 'source' || c.role === 'both'),
+    [availableConnectors],
+  );
+  const savedDestConnectors = useMemo(
+    () => availableConnectors.filter((c) => c.role === 'destination' || c.role === 'both'),
+    [availableConnectors],
+  );
 
   useEffect(() => {
     if (isEditing) return;
-    const sourceDefaults = pathwaysInfo?.connection_defaults?.sources?.[sourceType];
-    const destinationDefaults = pathwaysInfo?.connection_defaults?.destinations?.[destType];
-    if (sourceDefaults && !appliedSourceDefaults.current.has(sourceType)) {
-      appliedSourceDefaults.current.add(sourceType);
-      setSrcAccount((value) => value || sourceDefaults.account || '');
-      setSrcUser((value) => value || sourceDefaults.user || '');
-      setSrcWarehouse((value) => value || sourceDefaults.warehouse || '');
-      setSrcRole((value) => value || sourceDefaults.role || '');
-      setSourceDb((value) => value || sourceDefaults.database || '');
-      setSrcPasswordRef((value) =>
-        !value || value === 'env:SNOWFLAKE_PASSWORD'
-          ? sourceDefaults.password || value
-          : value,
-      );
+    if (!userTouchedSource.current && !sourceConnectionId && savedSourceConnectors.length > 0) {
+      const preferred =
+        savedSourceConnectors.find((c) => c.connector_type === sourceType) ||
+        savedSourceConnectors[0];
+      applySourceConnector(preferred);
     }
-    if (destinationDefaults && !appliedDestinationDefaults.current.has(destType)) {
-      appliedDestinationDefaults.current.add(destType);
-      setDstHost((value) => value || destinationDefaults.host || '');
-      setDstTokenRef((value) =>
-        !value || value === 'env:DATABRICKS_TOKEN'
-          ? destinationDefaults.token || value
-          : value,
-      );
-      setDstCatalog((value) => value || destinationDefaults.catalog || '');
-      setDstWarehouseId((value) => value || destinationDefaults.sql_warehouse_id || '');
+    if (!userTouchedDest.current && !destinationConnectionId && savedDestConnectors.length > 0) {
+      const preferred =
+        savedDestConnectors.find((c) => c.connector_type === destType) ||
+        savedDestConnectors[0];
+      applyDestinationConnector(preferred);
     }
-  }, [isEditing, pathwaysInfo, sourceType, destType]);
+  }, [
+    isEditing,
+    savedSourceConnectors,
+    savedDestConnectors,
+    sourceConnectionId,
+    destinationConnectionId,
+    sourceType,
+    destType,
+    applySourceConnector,
+    applyDestinationConnector,
+  ]);
 
   // Sub-step 2 state (Scope)
   const [schemasInput, setSchemasInput] = useState(
@@ -130,7 +195,11 @@ export function ConfigureWizardPage({
       setCatalogLoading(true);
       try {
         const dbRes = await migrationApi.browseCatalog(
-          { source_type: sourceType, cloud_target: cloudTarget },
+          {
+            source_type: sourceType,
+            cloud_target: cloudTarget,
+            ...(sourceConnectionId ? { source_connection_id: sourceConnectionId } : {}),
+          },
           { skipLoader: true },
         );
         if (!cancelled) {
@@ -145,7 +214,7 @@ export function ConfigureWizardPage({
     return () => {
       cancelled = true;
     };
-  }, [subStep, sourceType, cloudTarget]);
+  }, [subStep, sourceType, cloudTarget, sourceConnectionId]);
 
   const parsedSchemas = useMemo(
     () =>
@@ -202,8 +271,10 @@ export function ConfigureWizardPage({
       name: migrationName,
       source_type: sourceType,
       destination_type: destType,
-      source_config: sourceConfig,
-      destination_config: destConfig,
+      source_config: sourceConnectionId
+        ? (sourceDb ? { database: sourceDb } : {})
+        : sourceConfig,
+      destination_config: destinationConnectionId ? {} : destConfig,
       scope: {
         database: sourceDb,
         schemas: parsedSchemas,
@@ -214,6 +285,8 @@ export function ConfigureWizardPage({
       migrate_data: migrateData,
       cloud_target: cloudTarget,
       template_id: templateId || null,
+      source_connection_id: sourceConnectionId || null,
+      destination_connection_id: destinationConnectionId || null,
       auto_prepare: autoPrepare,
     };
   }, [
@@ -238,13 +311,38 @@ export function ConfigureWizardPage({
     migrateData,
     cloudTarget,
     templateId,
+    sourceConnectionId,
+    destinationConnectionId,
     autoPrepare,
   ]);
 
   const handleTestConnections = async () => {
     if (!isEditing) {
+      if (sourceConnectionId && destinationConnectionId) {
+        try {
+          const [srcRes, dstRes] = await Promise.all([
+            migrationApi.testConnector(sourceConnectionId),
+            migrationApi.testConnector(destinationConnectionId),
+          ]);
+          setConnTestResult({
+            source: { status: srcRes.status },
+            destination: { status: dstRes.status },
+          });
+          if (srcRes.ok && dstRes.ok) {
+            enqueueSnackbar('Source and destination connectors verified.', { variant: 'success' });
+          } else {
+            enqueueSnackbar(
+              `Connection check: source=${srcRes.status}, destination=${dstRes.status}.`,
+              { variant: 'warning' },
+            );
+          }
+        } catch (err) {
+          enqueueSnackbar(formatApiError(err, 'Connection test failed.'), { variant: 'error' });
+        }
+        return;
+      }
       enqueueSnackbar(
-        'Save/Create the migration first, or click "Create & prepare" to test live connections.',
+        'Select saved connectors or save the migration first to test live connections.',
         { variant: 'info' },
       );
       return;
@@ -268,6 +366,10 @@ export function ConfigureWizardPage({
       if (isEditing) {
         const updated = await migrationApi.updateMigration(migration.id, {
           name: requestPayload.name,
+          source_connection_id: requestPayload.source_connection_id,
+          destination_connection_id: requestPayload.destination_connection_id,
+          source_config: requestPayload.source_config,
+          destination_config: requestPayload.destination_config,
           scope: requestPayload.scope,
           migration_type: requestPayload.migration_type,
           migrate_schema: requestPayload.migrate_schema,
@@ -327,7 +429,7 @@ export function ConfigureWizardPage({
                 : 'Mode, rules and review'}
           </h1>
           <p className="wp-page-subtitle">
-            Credentials must be secret references (`env:...`, `kv:...`, or `sm:...`). Leaving connection fields empty uses backend `.env` defaults.
+            Select configured connectors from the database, or enter custom connection credentials with secret references (`env:`, `kv:`, `sm:`).
           </p>
         </div>
         <div className="wp-header-actions">
@@ -434,90 +536,161 @@ export function ConfigureWizardPage({
               <div className="wp-card-header">
                 <div>
                   <h2 className="wp-card-title">Source connector</h2>
-                  <p className="wp-card-subtitle">Registered sources from /api/v1/pathways</p>
+                  <p className="wp-card-subtitle">Pick a saved connection from Connectors or configure manually</p>
                 </div>
                 <StatusPill variant="info">{sourceType}</StatusPill>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                {sources.map((s) => (
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label className="input-field__label" htmlFor="src-saved-conn" style={{ marginBottom: 0 }}>
+                    Saved source connection
+                  </label>
                   <button
-                    key={s}
                     type="button"
-                    className={`wp-filter-pill ${sourceType === s ? 'is-active' : ''}`}
-                    onClick={() => setSourceType(s)}
+                    className="wp-btn wp-btn--secondary wp-btn--sm"
+                    onClick={() => onNavigate('connectors')}
                   >
-                    {s}
+                    Manage connectors
                   </button>
-                ))}
+                </div>
+                <select
+                  id="src-saved-conn"
+                  className="wp-select"
+                  value={sourceConnectionId}
+                  onChange={(e) => {
+                    userTouchedSource.current = true;
+                    const id = e.target.value;
+                    if (!id) {
+                      applySourceConnector(null);
+                      return;
+                    }
+                    const selected = savedSourceConnectors.find((c) => c.id === id);
+                    applySourceConnector(selected || null);
+                  }}
+                >
+                  <option value="">Custom / Manual configuration</option>
+                  {savedSourceConnectors.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({formatSystemName(c.connector_type)})
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="wp-grid-2">
-                <div>
-                  <label className="input-field__label" htmlFor="src-account">Account / Host (optional)</label>
-                  <input id="src-account" className="wp-input" placeholder="e.g. nwc55683.us-east-1" value={srcAccount} onChange={(e) => setSrcAccount(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="src-db">Database</label>
-                  <input id="src-db" className="wp-input" value={sourceDb} onChange={(e) => setSourceDb(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="src-user">User (optional)</label>
-                  <input id="src-user" className="wp-input" value={srcUser} onChange={(e) => setSrcUser(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="src-wh">Warehouse (optional)</label>
-                  <input id="src-wh" className="wp-input" value={srcWarehouse} onChange={(e) => setSrcWarehouse(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="src-role">Role (optional)</label>
-                  <input id="src-role" className="wp-input" value={srcRole} onChange={(e) => setSrcRole(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="src-pass">Password secret ref</label>
-                  <input id="src-pass" className="wp-input wp-mono" placeholder="env:SNOWFLAKE_PASSWORD" value={srcPasswordRef} onChange={(e) => setSrcPasswordRef(e.target.value)} />
-                </div>
-              </div>
+              {!sourceConnectionId && (
+                <>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                    {sources.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className={`wp-filter-pill ${sourceType === s ? 'is-active' : ''}`}
+                        onClick={() => setSourceType(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="wp-grid-2">
+                    <div>
+                      <label className="input-field__label" htmlFor="src-account">Account / Host (optional)</label>
+                      <input id="src-account" className="wp-input" placeholder="e.g. nwc55683.us-east-1" value={srcAccount} onChange={(e) => setSrcAccount(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="src-db">Database</label>
+                      <input id="src-db" className="wp-input" value={sourceDb} onChange={(e) => setSourceDb(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="src-user">User (optional)</label>
+                      <input id="src-user" className="wp-input" value={srcUser} onChange={(e) => setSrcUser(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="src-wh">Warehouse (optional)</label>
+                      <input id="src-wh" className="wp-input" value={srcWarehouse} onChange={(e) => setSrcWarehouse(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="src-role">Role (optional)</label>
+                      <input id="src-role" className="wp-input" value={srcRole} onChange={(e) => setSrcRole(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="src-pass">Password secret ref</label>
+                      <input id="src-pass" className="wp-input wp-mono" placeholder="env:SNOWFLAKE_PASSWORD" value={srcPasswordRef} onChange={(e) => setSrcPasswordRef(e.target.value)} />
+                    </div>
+                  </div>
+                </>
+              )}
             </section>
 
             <section className="wp-card">
               <div className="wp-card-header">
                 <div>
                   <h2 className="wp-card-title">Destination connector</h2>
-                  <p className="wp-card-subtitle">Registered destinations from /api/v1/pathways</p>
+                  <p className="wp-card-subtitle">Pick a saved connection from Connectors or configure manually</p>
                 </div>
                 <StatusPill variant="info">{destType}</StatusPill>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                {destinations.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className={`wp-filter-pill ${destType === d ? 'is-active' : ''}`}
-                    onClick={() => setDestType(d)}
-                  >
-                    {d}
-                  </button>
-                ))}
+              <div style={{ marginBottom: 14 }}>
+                <label className="input-field__label" htmlFor="dst-saved-conn">
+                  Saved destination connection
+                </label>
+                <select
+                  id="dst-saved-conn"
+                  className="wp-select"
+                  value={destinationConnectionId}
+                  onChange={(e) => {
+                    userTouchedDest.current = true;
+                    const id = e.target.value;
+                    if (!id) {
+                      applyDestinationConnector(null);
+                      return;
+                    }
+                    const selected = savedDestConnectors.find((c) => c.id === id);
+                    applyDestinationConnector(selected || null);
+                  }}
+                >
+                  <option value="">Custom / Manual configuration</option>
+                  {savedDestConnectors.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({formatSystemName(c.connector_type)})
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="wp-grid-2">
-                <div>
-                  <label className="input-field__label" htmlFor="dst-host">Host URL (optional)</label>
-                  <input id="dst-host" className="wp-input" placeholder="https://adb-...azuredatabricks.net" value={dstHost} onChange={(e) => setDstHost(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="dst-token">Token secret ref</label>
-                  <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="dst-cat">Catalog (optional)</label>
-                  <input id="dst-cat" className="wp-input" placeholder="e.g. dep_dev_databricks" value={dstCatalog} onChange={(e) => setDstCatalog(e.target.value)} />
-                </div>
-                <div>
-                  <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>
-                  <input id="dst-wh" className="wp-input" value={dstWarehouseId} onChange={(e) => setDstWarehouseId(e.target.value)} />
-                </div>
-              </div>
+              {!destinationConnectionId && (
+                <>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                    {destinations.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        className={`wp-filter-pill ${destType === d ? 'is-active' : ''}`}
+                        onClick={() => setDestType(d)}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="wp-grid-2">
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-host">Host URL (optional)</label>
+                      <input id="dst-host" className="wp-input" placeholder="https://adb-...azuredatabricks.net" value={dstHost} onChange={(e) => setDstHost(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-token">Token secret ref</label>
+                      <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-cat">Catalog (optional)</label>
+                      <input id="dst-cat" className="wp-input" placeholder="e.g. dep_dev_databricks" value={dstCatalog} onChange={(e) => setDstCatalog(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>
+                      <input id="dst-wh" className="wp-input" value={dstWarehouseId} onChange={(e) => setDstWarehouseId(e.target.value)} />
+                    </div>
+                  </div>
+                </>
+              )}
 
-              {isEditing && (
+              {(isEditing || (sourceConnectionId && destinationConnectionId)) && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
                   <button type="button" className="wp-btn wp-btn--secondary" onClick={handleTestConnections}>
                     Test both connections
@@ -560,7 +733,15 @@ export function ConfigureWizardPage({
                       setCatalogTables([]);
                       if (dbName) {
                         try {
-                          const schRes = await migrationApi.browseCatalog({ source_type: sourceType, cloud_target: cloudTarget, database: dbName }, { skipLoader: true });
+                          const schRes = await migrationApi.browseCatalog(
+                            {
+                              source_type: sourceType,
+                              cloud_target: cloudTarget,
+                              database: dbName,
+                              ...(sourceConnectionId ? { source_connection_id: sourceConnectionId } : {}),
+                            },
+                            { skipLoader: true },
+                          );
                           setCatalogSchemas(schRes.schemas || []);
                         } catch (err) {
                           enqueueSnackbar(formatApiError(err, 'Unable to load schemas.'), { variant: 'warning' });
@@ -598,7 +779,16 @@ export function ConfigureWizardPage({
                             const next = active ? parsedSchemas.filter((x) => x !== s) : [...parsedSchemas, s];
                             setSchemasInput(next.join(', '));
                             if (!active && sourceDb) {
-                              const tblRes = await migrationApi.browseCatalog({ source_type: sourceType, cloud_target: cloudTarget, database: sourceDb, schema: s }, { skipLoader: true });
+                              const tblRes = await migrationApi.browseCatalog(
+                                {
+                                  source_type: sourceType,
+                                  cloud_target: cloudTarget,
+                                  database: sourceDb,
+                                  schema: s,
+                                  ...(sourceConnectionId ? { source_connection_id: sourceConnectionId } : {}),
+                                },
+                                { skipLoader: true },
+                              );
                               setCatalogTables((prev) => Array.from(new Set([...prev, ...(tblRes.tables || [])])));
                             }
                           }}
