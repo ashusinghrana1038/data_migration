@@ -261,7 +261,20 @@ def override_mapping(
     if obj is None:
         raise NotFoundError(f"Mapped object '{object_id}' not found for migration '{migration_id}'.")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "target_schema" in updates and isinstance(updates["target_schema"], dict):
+        for col in updates["target_schema"].get("columns", []):
+            is_unsupported = (
+                (col.get("compatibility_status") or "").upper() == "UNSUPPORTED"
+                or not col.get("target_type")
+            )
+            is_accepted = bool(col.get("accepted")) or (col.get("review_status") or "").upper() == "ACCEPTED"
+            if is_unsupported and not col.get("excluded") and is_accepted:
+                raise ValidationError(
+                    f"Column '{col.get('name')}' ({col.get('source_type', 'unknown')}) has no supported target type; exclude it instead."
+                )
+
+    for field, value in updates.items():
         setattr(obj, field, value)
     db.commit()
     db.refresh(obj)
