@@ -262,6 +262,41 @@ export const migrationApi = {
     return res.data;
   },
 
+  async listQualityRules(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/quality/rules`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async suggestQualityRules(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules/suggest`);
+    return res.data;
+  },
+
+  async createQualityRule(migrationId, payload) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules`, payload);
+    return res.data;
+  },
+
+  async deleteQualityRule(migrationId, ruleId) {
+    await migratorHttp.delete(`/migrations/${migrationId}/quality/rules/${ruleId}`);
+  },
+
+  async listQuarantineRecords(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/quarantine`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async promoteQuarantineRecord(migrationId, recordId, status = 'PROMOTED') {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quarantine/${recordId}/promote`, {
+      status,
+    });
+    return res.data;
+  },
+
   // Data Quality (DQ) Rules
   async listQualityRules(migrationId, options = {}) {
     const res = await migratorHttp.get(`/migrations/${migrationId}/quality/rules`, {

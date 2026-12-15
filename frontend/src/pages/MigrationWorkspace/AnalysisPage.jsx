@@ -49,6 +49,11 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const [templates, setTemplates] = useState([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState(migration?.template_id || '');
   const [showKbModal, setShowKbModal] = useState(false);
+  const [dqRules, setDqRules] = useState([]);
+  const [dqTable, setDqTable] = useState('');
+  const [dqCol, setDqCol] = useState('');
+  const [dqType, setDqType] = useState('NOT_NULL');
+  const [dqParam, setDqParam] = useState('');
 
   const [selectedCompatId, setSelectedCompatId] = useState(null);
   const [targetFqnInput, setTargetFqnInput] = useState('');
@@ -69,7 +74,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const loadAnalysis = useCallback(async () => {
     if (!migrationId) return;
     try {
-      const [compat, tpls] = await Promise.all([
+      const [compat, tpls, rules] = await Promise.all([
         migrationApi.getCompatibility(migrationId, { skipLoader: true }).catch(() => []),
         migrationApi
           .listTemplates(
@@ -80,13 +85,16 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
             { skipLoader: true },
           )
           .catch(() => []),
+        migrationApi.listQualityRules(migrationId, { skipLoader: true }).catch(() => []),
       ]);
       const cList = Array.isArray(compat) ? compat : [];
       setCompatObjects(cList);
       setTemplates(Array.isArray(tpls) ? tpls : []);
+      setDqRules(Array.isArray(rules) ? rules : []);
       const tbls = cList.filter((c) => c.object_type === 'table');
       if (tbls.length > 0) {
         setSelectedCompatId((prev) => (prev && tbls.some((c) => c.id === prev) ? prev : tbls[0].id));
+        setDqTable((prev) => prev || tbls[0].source_fqn);
       }
     } catch {
       // ignore
@@ -290,6 +298,53 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
     }
   };
 
+  const handleSuggestDqRules = async () => {
+    try {
+      const res = await migrationApi.suggestQualityRules(migration.id);
+      setDqRules(res.rules || []);
+      enqueueSnackbar(`Suggested ${res.suggested_count} Data Quality rule(s).`, { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to suggest DQ rules.'), { variant: 'error' });
+    }
+  };
+
+  const handleAddDqRule = async () => {
+    if (!dqTable.trim() || !dqCol.trim()) return;
+    try {
+      const params =
+        dqType === 'REGEX'
+          ? { pattern: dqParam.trim() }
+          : dqType === 'RANGE'
+            ? { min: Number(dqParam || 0) }
+            : dqType === 'ALLOWED_VALUES'
+              ? { values: dqParam.split(',').map((s) => s.trim()).filter(Boolean) }
+              : {};
+      const created = await migrationApi.createQualityRule(migration.id, {
+        table_fqn: dqTable.trim(),
+        column_name: dqCol.trim(),
+        rule_type: dqType,
+        params,
+        action: 'QUARANTINE',
+      });
+      setDqRules((prev) => [...prev, created]);
+      setDqCol('');
+      setDqParam('');
+      enqueueSnackbar('Data Quality rule added.', { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to add DQ rule.'), { variant: 'error' });
+    }
+  };
+
+  const handleDeleteDqRule = async (ruleId) => {
+    try {
+      await migrationApi.deleteQualityRule(migration.id, ruleId);
+      setDqRules((prev) => prev.filter((r) => r.id !== ruleId));
+      enqueueSnackbar('Rule deleted.', { variant: 'info' });
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to delete rule.'), { variant: 'error' });
+    }
+  };
+
   const updateDraftColumn = (idx, patch) => {
     setDraftColumns((prev) =>
       prev.map((c, i) => (i === idx ? { ...c, ...patch, overridden: true } : c)),
@@ -313,8 +368,8 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
           <button type="button" className="wp-btn wp-btn--secondary" onClick={handleRecommendMappings}>
             {tableObjects.length > 0 ? 'Re-run AutoMapper' : 'Run AutoMapper'}
           </button>
-          <button type="button" className="wp-btn wp-btn--primary" onClick={handleGeneratePlan}>
-            Generate plan & waves
+          <button type="button" className="wp-btn wp-btn--primary" onClick={() => onNavigate('quality')}>
+            Continue to Data Quality Rules
           </button>
         </div>
       </div>
@@ -973,6 +1028,80 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                         <StatusPill variant={getMigrationStatusVariant(col.compatibility_status)} dot>
                           {col.compatibility_status}
                         </StatusPill>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {tab === 'quality' && (
+        <section className="wp-card wp-card--flush">
+          <div className="wp-card-header" style={{ padding: '16px 20px 10px', marginBottom: 0, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 className="wp-card-title">Data quality rules ({dqRules.length})</h2>
+              <p className="wp-card-subtitle">
+                Evaluated during PySpark execution; failing rows are isolated into the Quarantine Zone.
+              </p>
+            </div>
+            <button type="button" className="wp-btn wp-btn--primary wp-btn--sm" onClick={handleSuggestDqRules}>
+              Auto-suggest rules
+            </button>
+          </div>
+          <div style={{ padding: '12px 20px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: '#f8fafc', borderBottom: '1px solid var(--color-border-light)' }}>
+            <select className="wp-select" style={{ width: 250, height: 32, fontSize: '0.78rem' }} value={dqTable} onChange={(e) => setDqTable(e.target.value)}>
+              {tableObjects.map((t) => (
+                <option key={t.source_fqn} value={t.source_fqn}>{t.source_fqn}</option>
+              ))}
+            </select>
+            <input className="wp-input wp-mono" style={{ width: 150, height: 32, fontSize: '0.78rem' }} placeholder="Column (e.g. EMAIL)" value={dqCol} onChange={(e) => setDqCol(e.target.value)} />
+            <select className="wp-select" style={{ width: 155, height: 32, fontSize: '0.78rem' }} value={dqType} onChange={(e) => setDqType(e.target.value)}>
+              <option value="NOT_NULL">NOT_NULL</option>
+              <option value="REGEX">REGEX</option>
+              <option value="RANGE">RANGE (min)</option>
+              <option value="ALLOWED_VALUES">ALLOWED_VALUES</option>
+            </select>
+            {dqType !== 'NOT_NULL' && (
+              <input className="wp-input wp-mono" style={{ width: 180, height: 32, fontSize: '0.78rem' }} placeholder={dqType === 'REGEX' ? 'Regex pattern' : dqType === 'RANGE' ? 'Min value' : 'A, B, C'} value={dqParam} onChange={(e) => setDqParam(e.target.value)} />
+            )}
+            <button type="button" className="wp-btn wp-btn--secondary wp-btn--sm" disabled={!dqTable || !dqCol.trim()} onClick={handleAddDqRule}>
+              + Add rule
+            </button>
+          </div>
+          <div className="wp-table-wrap">
+            <table className="wp-table">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Column</th>
+                  <th>Rule</th>
+                  <th>Params</th>
+                  <th>Action</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {dqRules.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--color-text-muted)' }}>
+                      No Data Quality rules yet. Click <strong>Auto-suggest rules</strong> or add one above.
+                    </td>
+                  </tr>
+                ) : (
+                  dqRules.map((r) => (
+                    <tr key={r.id}>
+                      <td className="wp-mono" style={{ fontWeight: 600 }}>{r.table_fqn}</td>
+                      <td className="wp-mono">{r.column_name}</td>
+                      <td><StatusPill variant="info">{r.rule_type}</StatusPill></td>
+                      <td className="wp-mono" style={{ fontSize: '0.74rem' }}>{JSON.stringify(r.params || {})}</td>
+                      <td><StatusPill variant="warning">{r.action}</StatusPill></td>
+                      <td>
+                        <button type="button" className="wp-btn wp-btn--secondary wp-btn--sm" onClick={() => handleDeleteDqRule(r.id)}>
+                          Delete
+                        </button>
                       </td>
                     </tr>
                   ))

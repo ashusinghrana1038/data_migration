@@ -65,3 +65,9 @@ def test_quality_rules_and_quarantine_apis(test_client: TestClient) -> None:
     # 4. Delete DQ rule
     del_resp = test_client.delete(f"/api/v1/migrations/mig-dq-1/quality/rules/{rule_id}")
     assert del_resp.status_code == 204
+
+    # 5. Suggest DQ rules
+    sug_resp = test_client.post("/api/v1/migrations/mig-dq-1/quality/rules/suggest")
+    assert sug_resp.status_code == 200
+    assert "suggested_count" in sug_resp.json()
+    assert "rules" in sug_resp.json()

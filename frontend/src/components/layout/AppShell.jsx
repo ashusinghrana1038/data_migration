@@ -11,12 +11,12 @@ const MIGRATION_NAV = [
   { id: 'configure', label: 'Configure', stepNum: '1', order: 1 },
   { id: 'discover', label: 'Discover', stepNum: '2', order: 2 },
   { id: 'analyze', label: 'Mappings', stepNum: '3', order: 3 },
-  { id: 'quality', label: 'Data Quality Rules', icon: 'policies', stepNum: null },
-  { id: 'plan', label: 'Plan & waves', stepNum: '4', order: 4 },
-  { id: 'execute', label: 'Execute', stepNum: '5', order: 5 },
-  { id: 'quarantine', label: 'Quarantine', icon: 'alert', stepNum: null },
-  { id: 'validate', label: 'Validate', stepNum: '6', order: 10 },
-  { id: 'report', label: 'Report', stepNum: '7', order: 11 },
+  { id: 'quality', label: 'Data Quality Rules', stepNum: '4', order: 4 },
+  { id: 'plan', label: 'Plan & waves', stepNum: '5', order: 5 },
+  { id: 'execute', label: 'Execute', stepNum: '6', order: 6 },
+  { id: 'quarantine', label: 'Quarantine', stepNum: '7', order: 7 },
+  { id: 'validate', label: 'Validate', stepNum: '8', order: 8 },
+  { id: 'report', label: 'Report', stepNum: '9', order: 9 },
 ];
 
 const MIGRATION_WORKSPACE_ROUTES = new Set([...MIGRATION_NAV.map((item) => item.id), 'metadata']);
