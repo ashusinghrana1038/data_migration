@@ -220,10 +220,10 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
         prev.map((c) =>
           c.id === selectedCompat.id
             ? {
-                ...c,
-                target_fqn: updated.target_fqn,
-                target_schema: updated.target_schema || c.target_schema,
-              }
+              ...c,
+              target_fqn: updated.target_fqn,
+              target_schema: updated.target_schema || c.target_schema,
+            }
             : c,
         ),
       );
@@ -499,8 +499,8 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                           ? Math.round(obj.target_schema.confidence * 100)
                           : cols.length > 0
                             ? Math.round(
-                                (cols.reduce((s, c) => s + (c.confidence ?? 0.95), 0) / cols.length) * 100,
-                              )
+                              (cols.reduce((s, c) => s + (c.confidence ?? 0.95), 0) / cols.length) * 100,
+                            )
                             : 95;
                       const lowestConf =
                         cols.length > 0
@@ -531,11 +531,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                                   <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>
                                     {obj.size_human || '—'}
                                   </span>
-                                  {obj.size_class && (
-                                    <StatusPill variant={getSizeClassVariant(obj.size_class)}>
-                                      {obj.size_class}
-                                    </StatusPill>
-                                  )}
                                 </div>
                                 {obj.row_count != null && (
                                   <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>

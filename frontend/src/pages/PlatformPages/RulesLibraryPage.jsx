@@ -96,7 +96,7 @@ export function RulesLibraryPage({ pathwaysInfo }) {
         <div>
           <h1 className="wp-page-title">Knowledge Base & Rules library</h1>
           <p className="wp-page-subtitle">
-            Reusable per-pathway datatype mapping templates from `/api/v1/knowledge-base/templates`.
+            Reusable per-pathway datatype mapping templates.
           </p>
         </div>
         <div className="wp-header-actions">

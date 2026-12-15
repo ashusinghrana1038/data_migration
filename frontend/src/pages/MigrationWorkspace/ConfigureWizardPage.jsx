@@ -24,6 +24,8 @@ export function ConfigureWizardPage({
   const [catalogSchemas, setCatalogSchemas] = useState([]);
   const [catalogTables, setCatalogTables] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [schemasLoading, setSchemasLoading] = useState(false);
+  const lastSchemaFetchKey = useRef('');
   const { enqueueSnackbar } = useUI();
 
   // Sub-step 1 state
@@ -79,6 +81,10 @@ export function ConfigureWizardPage({
     setSourceConnectionId(conn.id);
     setSourceType(conn.connector_type || 'snowflake');
     setSourceDb(cfg.database || '');
+    setCatalogDbs([]);
+    setCatalogSchemas([]);
+    setCatalogTables([]);
+    lastSchemaFetchKey.current = '';
   }, []);
 
   const applyDestinationConnector = useCallback((conn) => {
@@ -214,6 +220,41 @@ export function ConfigureWizardPage({
       cancelled = true;
     };
   }, [subStep, sourceType, cloudTarget, sourceConnectionId]);
+
+  useEffect(() => {
+    if (subStep !== 2 || !sourceDb) return;
+    const fetchKey = `${sourceType}|${cloudTarget}|${sourceConnectionId}|${sourceDb}`;
+    if (lastSchemaFetchKey.current === fetchKey) return;
+    lastSchemaFetchKey.current = fetchKey;
+
+    let cancelled = false;
+    (async () => {
+      setSchemasLoading(true);
+      try {
+        const schRes = await migrationApi.browseCatalog(
+          {
+            source_type: sourceType,
+            cloud_target: cloudTarget,
+            database: sourceDb,
+            ...(sourceConnectionId ? { source_connection_id: sourceConnectionId } : {}),
+          },
+          { skipLoader: true },
+        );
+        if (!cancelled) {
+          setCatalogSchemas(schRes.schemas || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          enqueueSnackbar(formatApiError(err, 'Unable to load schemas.'), { variant: 'warning' });
+        }
+      } finally {
+        if (!cancelled) setSchemasLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subStep, sourceDb, sourceType, cloudTarget, sourceConnectionId, enqueueSnackbar]);
 
   const parsedSchemas = useMemo(
     () =>
@@ -411,7 +452,7 @@ export function ConfigureWizardPage({
                 : 'Mode, rules and review'}
           </h1>
           <p className="wp-page-subtitle">
-            Select configured connectors from the database, or enter custom connection credentials with secret references (`env:`, `kv:`, `sm:`).
+            Select configured connectors from the database, or enter custom connection credentials with secret references.
           </p>
         </div>
         <div className="wp-header-actions">
@@ -687,7 +728,7 @@ export function ConfigureWizardPage({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h2 className="wp-card-title" style={{ margin: 0 }}>Database, schemas & tables</h2>
               {catalogLoading && (
-                <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Loading catalog...</span>
+                <span className="wp-inline-spinner" role="status" aria-label="Loading catalog" />
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -698,29 +739,14 @@ export function ConfigureWizardPage({
                     id="scope-db"
                     className="wp-select"
                     value={sourceDb}
-                    onChange={async (e) => {
+                    onChange={(e) => {
                       const dbName = e.target.value;
                       setSourceDb(dbName);
                       setSchemasInput('');
                       setTablesInput('');
                       setCatalogSchemas([]);
                       setCatalogTables([]);
-                      if (dbName) {
-                        try {
-                          const schRes = await migrationApi.browseCatalog(
-                            {
-                              source_type: sourceType,
-                              cloud_target: cloudTarget,
-                              database: dbName,
-                              ...(sourceConnectionId ? { source_connection_id: sourceConnectionId } : {}),
-                            },
-                            { skipLoader: true },
-                          );
-                          setCatalogSchemas(schRes.schemas || []);
-                        } catch (err) {
-                          enqueueSnackbar(formatApiError(err, 'Unable to load schemas.'), { variant: 'warning' });
-                        }
-                      }
+                      lastSchemaFetchKey.current = '';
                     }}
                   >
                     <option value="">Select database...</option>
@@ -738,7 +764,19 @@ export function ConfigureWizardPage({
               </div>
               <div>
                 <label className="input-field__label" htmlFor="scope-schemas">Schemas (comma-separated)</label>
-                <input id="scope-schemas" className="wp-input wp-mono" placeholder="APP, PUBLIC" value={schemasInput} onChange={(e) => setSchemasInput(e.target.value)} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    id="scope-schemas"
+                    className="wp-input wp-mono"
+                    style={{ flex: 1 }}
+                    placeholder="APP, PUBLIC"
+                    value={schemasInput}
+                    onChange={(e) => setSchemasInput(e.target.value)}
+                  />
+                  {schemasLoading && (
+                    <span className="wp-inline-spinner" role="status" aria-label="Loading schemas" />
+                  )}
+                </div>
                 {catalogSchemas.length > 0 && (
                   <div className="wp-filter-pills" style={{ marginTop: 6 }}>
                     {catalogSchemas.map((s) => {

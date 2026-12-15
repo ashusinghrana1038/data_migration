@@ -80,7 +80,7 @@ export function DashboardPage({
           <div className="wp-kpi-value" style={{ fontSize: '1.25rem' }}>
             {backendConnected ? 'Connected' : 'Offline'}
           </div>
-          <div className="wp-kpi-sub">FastAPI · /api/v1 & WebSockets</div>
+          <div className="wp-kpi-sub">Live status & real-time updates</div>
         </div>
       </div>
 

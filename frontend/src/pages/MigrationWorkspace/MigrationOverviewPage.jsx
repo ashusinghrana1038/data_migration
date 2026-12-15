@@ -232,6 +232,7 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
               <button
                 key={s.step}
                 type="button"
+                title={s.label}
                 onClick={() => onNavigate(targetRoute)}
                 style={{
                   background: 'transparent',
@@ -243,7 +244,7 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
               >
                 <div style={{ height: 4, borderRadius: 999, background: barColor, marginBottom: 8 }} />
                 <div style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  {s.step}. {s.label.split(' ')[0]}
+                  {s.step}. {s.shortLabel || s.label}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
                   {state === 'done' ? 'Done' : state === 'active' ? active.status : 'Pending'}
