@@ -3,5 +3,7 @@
 /backend/.env
 /frontend/.env
 
+__pycache__/
+
 .env
 .env.example
