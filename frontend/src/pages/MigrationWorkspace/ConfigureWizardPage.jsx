@@ -33,7 +33,6 @@ export function ConfigureWizardPage({
   const [cloudTarget, setCloudTarget] = useState(
     migration?.cloud_target || (AWS_CONFIG_TYPE ? 'aws' : 'azure'),
   );
-  const [useEnvDefaults, setUseEnvDefaults] = useState(true);
   const [sourceConnectionId, setSourceConnectionId] = useState(
     migration?.source_connection_id || '',
   );
@@ -235,37 +234,21 @@ export function ConfigureWizardPage({
   );
 
   const requestPayload = useMemo(() => {
-    const sourceConfig = useEnvDefaults
-      ? {
-        ...(srcAccount ? { account: srcAccount } : {}),
-        ...(srcUser ? { user: srcUser } : {}),
-        ...(srcWarehouse ? { warehouse: srcWarehouse } : {}),
-        ...(srcRole ? { role: srcRole } : {}),
-        ...(sourceDb ? { database: sourceDb } : {}),
-        ...(srcPasswordRef ? { password: srcPasswordRef } : {}),
-      }
-      : {
-        account: srcAccount,
-        user: srcUser,
-        warehouse: srcWarehouse,
-        role: srcRole,
-        database: sourceDb,
-        password: srcPasswordRef,
-      };
+    const sourceConfig = {
+      ...(srcAccount ? { account: srcAccount } : {}),
+      ...(srcUser ? { user: srcUser } : {}),
+      ...(srcWarehouse ? { warehouse: srcWarehouse } : {}),
+      ...(srcRole ? { role: srcRole } : {}),
+      ...(sourceDb ? { database: sourceDb } : {}),
+      ...(srcPasswordRef ? { password: srcPasswordRef } : {}),
+    };
 
-    const destConfig = useEnvDefaults
-      ? {
-        ...(dstHost ? { host: dstHost } : {}),
-        ...(dstTokenRef ? { token: dstTokenRef } : {}),
-        ...(dstCatalog ? { catalog: dstCatalog } : {}),
-        ...(dstWarehouseId ? { sql_warehouse_id: dstWarehouseId } : {}),
-      }
-      : {
-        host: dstHost,
-        token: dstTokenRef,
-        catalog: dstCatalog,
-        sql_warehouse_id: dstWarehouseId,
-      };
+    const destConfig = {
+      ...(dstHost ? { host: dstHost } : {}),
+      ...(dstTokenRef ? { token: dstTokenRef } : {}),
+      ...(dstCatalog ? { catalog: dstCatalog } : {}),
+      ...(dstWarehouseId ? { sql_warehouse_id: dstWarehouseId } : {}),
+    };
 
     return {
       name: migrationName,
@@ -290,7 +273,6 @@ export function ConfigureWizardPage({
       auto_prepare: autoPrepare,
     };
   }, [
-    useEnvDefaults,
     srcAccount,
     srcUser,
     srcWarehouse,
@@ -522,14 +504,6 @@ export function ConfigureWizardPage({
                   </select>
                 </div>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: '0.8125rem' }}>
-                <input
-                  type="checkbox"
-                  checked={useEnvDefaults}
-                  onChange={(e) => setUseEnvDefaults(e.target.checked)}
-                />
-                <span>Use backend `.env` defaults for any omitted connection fields</span>
-              </label>
             </section>
 
             <section className="wp-card">
@@ -884,7 +858,7 @@ export function ConfigureWizardPage({
                     padding: 14,
                     borderRadius: 'var(--radius-lg)',
                     border: migrationType === 'incremental' ? '1.5px solid var(--color-brand-primary)' : '1px solid var(--color-border-light)',
-                    background: migrationType === 'incremental' ? '#eff6ff' : '#361b1b',
+                    background: migrationType === 'incremental' ? '#eff6ff' : '#ffffff',
                     cursor: 'pointer',
                   }}
                 >
