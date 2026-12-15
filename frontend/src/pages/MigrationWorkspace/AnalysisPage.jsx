@@ -901,29 +901,38 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                                 background: '#f8fafc',
                                 padding: '3px 8px',
                                 width: '100%',
+                                textDecoration: ((col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type) ? 'line-through' : 'none',
+                                color: ((col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type) ? 'var(--color-text-muted)' : 'inherit',
                               }}
+                              disabled={(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type}
                               value={col.target_name || ''}
                               onChange={(e) => updateDraftColumn(idx, { target_name: e.target.value })}
                             />
-                            <select
-                              className="wp-select wp-mono"
-                              style={{
-                                height: 30,
-                                padding: '3px 8px',
-                                fontSize: '0.75rem',
-                                lineHeight: 1.3,
-                                width: 'fit-content',
-                                minWidth: 145,
-                              }}
-                              value={col.target_type || ''}
-                              onChange={(e) => updateDraftColumn(idx, { target_type: e.target.value })}
-                            >
-                              {typeOptions.map((opt) => (
-                                <option key={opt} value={opt}>
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
+                            {(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type ? (
+                              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', padding: '4px 2px' }}>
+                                no Databricks equivalent
+                              </div>
+                            ) : (
+                              <select
+                                className="wp-select wp-mono"
+                                style={{
+                                  height: 30,
+                                  padding: '3px 8px',
+                                  fontSize: '0.75rem',
+                                  lineHeight: 1.3,
+                                  width: 'fit-content',
+                                  minWidth: 145,
+                                }}
+                                value={col.target_type || ''}
+                                onChange={(e) => updateDraftColumn(idx, { target_type: e.target.value })}
+                              >
+                                {typeOptions.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         </div>
                       );

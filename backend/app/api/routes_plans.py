@@ -56,7 +56,7 @@ def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict | 
     for o in canonical:
         if o.excluded:
             continue
-        if o.compatibility_status == "UNSUPPORTED":
+        if (o.compatibility_status or "").upper() == "UNSUPPORTED":
             risks.append(
                 {
                     "level": "BLOCKER",

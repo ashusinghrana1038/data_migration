@@ -36,7 +36,7 @@ class WaveService:
         ordered = [
             o
             for o in topological_sort_objects(objects)
-            if o.object_type == "table" and o.compatibility_status not in {"UNSUPPORTED", "MANUAL", "SKIPPED"}
+            if o.object_type == "table" and not o.excluded and (o.compatibility_status or "").upper() not in {"UNSUPPORTED", "MANUAL", "SKIPPED"}
         ]
         if not ordered:
             raise ConflictError("No migratable tables available to assign to waves.")

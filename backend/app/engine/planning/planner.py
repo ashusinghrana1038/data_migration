@@ -29,7 +29,11 @@ class MigrationPlanner:
 
         pathway = self.pathway_registry.get(migration.source_type, migration.destination_type)
         defaults = get_settings().platform_defaults
-        ordered = topological_sort_objects(objects)
+        ordered = [
+            o
+            for o in topological_sort_objects(objects)
+            if not o.excluded and (o.compatibility_status or "").upper() not in {"UNSUPPORTED", "MANUAL", "SKIPPED"}
+        ]
 
         latest = (
             db.query(MigrationPlan)
