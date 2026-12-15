@@ -39,6 +39,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
   const [rules, setRules] = useState([]);
   const [tables, setTables] = useState([]);
   const [search, setSearch] = useState('');
+  const [selectedRule, setSelectedRule] = useState(null);
 
   // Form state
   const [tableFqn, setTableFqn] = useState('');
@@ -261,13 +262,30 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
               <h2 className="wp-card-title">Configured rules ({filteredRules.length})</h2>
               <p className="wp-card-subtitle">Evaluated automatically during PySpark data transfer</p>
             </div>
-            <input
-              className="wp-input"
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="wp-btn wp-btn--primary wp-btn--sm"
+                onClick={async () => {
+                  try {
+                    const res = await migrationApi.suggestQualityRules(migration.id);
+                    setRules(res.rules || []);
+                    enqueueSnackbar(`Suggested ${res.suggested_count} rule(s).`, { variant: 'success' });
+                  } catch (err) {
+                    enqueueSnackbar(formatApiError(err, 'Failed to suggest rules.'), { variant: 'error' });
+                  }
+                }}
+              >
+                Auto-suggest rules
+              </button>
+              <input
+                className="wp-input"
               style={{ width: 220, height: 32, fontSize: '0.8rem' }}
               placeholder="Filter by table, column, type..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            </div>
           </div>
 
           <div className="wp-table-wrap">
@@ -275,47 +293,48 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
               <thead>
                 <tr>
                   <th>Table</th>
-                  <th>Column</th>
-                  <th>Rule type</th>
-                  <th>Parameters</th>
-                  <th>Action</th>
-                  <th>Status</th>
+                  <th>Dimension</th>
+                  <th>Rule</th>
+                  <th>Severity</th>
+                  <th>Enabled</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {filteredRules.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: 26, color: 'var(--color-text-muted)' }}>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: 26, color: 'var(--color-text-muted)' }}>
                       {rules.length === 0
-                        ? 'No data quality rules configured yet. Add one on the right or continue directly to Plan & waves.'
+                        ? 'No data quality rules configured yet. Click Auto-suggest rules or add one on the right.'
                         : 'No rules match this filter.'}
                     </td>
                   </tr>
                 ) : (
                   filteredRules.map((rule) => (
-                    <tr key={rule.id}>
+                    <tr
+                      key={rule.id}
+                      className={`is-clickable ${selectedRule?.id === rule.id ? 'is-selected' : ''}`}
+                      onClick={() => setSelectedRule(rule)}
+                    >
                       <td className="wp-mono" style={{ fontSize: '0.76rem', fontWeight: 600 }}>
                         {rule.table_fqn}
                       </td>
-                      <td className="wp-mono" style={{ fontSize: '0.78rem' }}>
-                        {rule.column_name}
+                      <td>
+                        <StatusPill variant="neutral">{rule.dimension || 'validity'}</StatusPill>
+                      </td>
+                      <td className="wp-mono" style={{ fontSize: '0.76rem' }}>
+                        {rule.rule_description || `${rule.column_name} (${rule.rule_type})`}
                       </td>
                       <td>
-                        <StatusPill variant="info">{rule.rule_type}</StatusPill>
-                      </td>
-                      <td className="wp-mono" style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                        {formatRuleParams(rule)}
-                      </td>
-                      <td>
-                        <StatusPill variant={rule.action === 'QUARANTINE' ? 'warning' : 'neutral'} dot>
-                          {rule.action}
+                        <StatusPill
+                          variant={(rule.severity || '').toLowerCase() === 'error' || rule.action === 'QUARANTINE' ? 'error' : 'warning'}
+                          dot
+                        >
+                          {rule.severity || (rule.action === 'QUARANTINE' ? 'Error' : 'Warning')}
                         </StatusPill>
                       </td>
-                      <td>
-                        <StatusPill variant={rule.enabled ? 'success' : 'neutral'} dot>
-                          {rule.enabled ? 'Enabled' : 'Disabled'}
-                        </StatusPill>
+                      <td style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                        {rule.enabled ? 'yes' : 'no'}
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <button
@@ -332,6 +351,14 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
               </tbody>
             </table>
           </div>
+          {selectedRule && (
+            <div style={{ padding: '12px 20px', background: '#f8fafc', borderTop: '1px solid var(--color-border-light)', fontSize: '0.8rem' }}>
+              <strong>Reason ({selectedRule.column_name} · {selectedRule.rule_type}):</strong>{' '}
+              <span style={{ color: 'var(--color-text-secondary)' }}>
+                {selectedRule.rationale || 'Configured data quality check.'}
+              </span>
+            </div>
+          )}
         </section>
 
         <section className="wp-card">
