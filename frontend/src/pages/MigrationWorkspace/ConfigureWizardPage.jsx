@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AWS_CONFIG_TYPE } from '../../BaseUrls';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
+import { Icon } from '../../shared/components/Icons';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { formatSystemName } from '../../utils/migrationMapper';
 
@@ -868,7 +869,7 @@ export function ConfigureWizardPage({
         <div className="wp-grid-main-aside">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <section className="wp-card">
-              <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Migration mode & template</h2>
+              <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Migration mode</h2>
               <div className="wp-grid-2" style={{ marginBottom: 14 }}>
                 <button
                   type="button"
@@ -882,7 +883,26 @@ export function ConfigureWizardPage({
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>● Full migration</div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontWeight: 600,
+                      fontSize: '0.875rem',
+                      color: 'var(--color-text-primary)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        color: migrationType === 'full' ? 'var(--color-brand-primary)' : 'var(--color-text-muted)',
+                      }}
+                    >
+                      <Icon name="migrations" size={16} />
+                    </span>
+                    <span>Full migration</span>
+                  </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                     Partitioned bulk extraction + staging + destination bulk load.
                   </div>
@@ -900,27 +920,37 @@ export function ConfigureWizardPage({
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>● Incremental / CDC</div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontWeight: 600,
+                      fontSize: '0.875rem',
+                      color: 'var(--color-text-primary)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        color: migrationType === 'incremental' ? 'var(--color-brand-primary)' : 'var(--color-text-muted)',
+                      }}
+                    >
+                      <Icon name="cdc" size={16} />
+                    </span>
+                    <span>Incremental / CDC</span>
+                  </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                     Watermark / incremental delta synchronization.
                   </div>
                 </button>
               </div>
 
-              <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                Databricks datatype mappings and execution plan will be configured in Step 3 (Mappings) and Step 4 (Plan & Waves).
-              </div>
+              
             </section>
           </div>
 
-          <section className="wp-card">
-            <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Security & execution policy</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
-              <div>• Sensitive credentials must use <span className="wp-mono">env:</span>, <span className="wp-mono">kv:</span>, or <span className="wp-mono">sm:</span> references.</div>
-              <div>• After creating the migration, proceed to <strong>Step 2 (Discovery)</strong> to inspect tables, views, procedures, functions, keys, and dependencies.</div>
-              <div>• Execution only begins after human plan approval in Step 4.</div>
-            </div>
-          </section>
+      
         </div>
       )}
     </div>

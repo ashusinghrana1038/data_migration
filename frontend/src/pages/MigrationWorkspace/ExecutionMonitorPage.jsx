@@ -22,6 +22,8 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
   const { enqueueSnackbar } = useUI();
 
   const migrationId = migration?.id;
+  const migrationStatusProp = migration?.status;
+  const migrationStepProp = migration?.current_step;
 
   const fetchSnapshot = useCallback(async () => {
     if (!migrationId) return;
@@ -42,10 +44,17 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       setWaves(Array.isArray(wvs) ? wvs : []);
       setCompatObjects(Array.isArray(compat) ? compat : []);
       setQuarantineRecords(Array.isArray(qRecs) ? qRecs : []);
+      if (
+        st &&
+        onRefresh &&
+        (st.status !== migrationStatusProp || Number(st.current_step) !== Number(migrationStepProp))
+      ) {
+        onRefresh();
+      }
     } catch {
       // ignore polling errors
     }
-  }, [migrationId]);
+  }, [migrationId, migrationStatusProp, migrationStepProp, onRefresh]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -184,10 +193,8 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEPS 5–9 · EXECUTION MONITOR</span>
-            <StatusPill variant={isTerminal ? 'info' : wsState === 'live' ? 'success' : 'neutral'} dot>
-              {isTerminal ? 'Persisted snapshot' : wsState === 'live' ? 'WebSocket live' : 'Status polling'}
-            </StatusPill>
+            <span>STEPS 6 · EXECUTION MONITOR</span>
+            
           </div>
           <h1 className="wp-page-title">{migration.name}</h1>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 }}>

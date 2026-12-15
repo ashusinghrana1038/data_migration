@@ -203,15 +203,7 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
                   : 'Across mapped tables'}
               </div>
             </div>
-            <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Estimated duration</div>
-              <div className="wp-kpi-value">
-                {plan?.summary?.estimated_duration_minutes != null
-                  ? `${plan.summary.estimated_duration_minutes} min`
-                  : '—'}
-              </div>
-              <div className="wp-kpi-sub">Projected runtime</div>
-            </div>
+            
             <div className="wp-kpi-card">
               <div className="wp-kpi-label">Blockers</div>
               <div

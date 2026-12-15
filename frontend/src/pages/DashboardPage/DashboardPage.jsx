@@ -26,9 +26,7 @@ export function DashboardPage({
       <div className="wp-page-header">
         <div>
           <h1 className="wp-page-title">Dashboard</h1>
-          <p className="wp-page-subtitle">
-            Fleet view across every migration pathway from FastAPI Backend.
-          </p>
+          
         </div>
         <div className="wp-header-actions">
           <button type="button" className="wp-btn wp-btn--secondary" onClick={onRefresh}>
@@ -209,7 +207,7 @@ export function DashboardPage({
                     }`}
                     onClick={() => {
                       onSelectMigration(m.id);
-                      onNavigate(m.lifecycle === 'PLANNING' ? 'plan' : 'execute');
+                      onNavigate('overview');
                     }}
                   >
                     <div className="wp-attention-item__title">
