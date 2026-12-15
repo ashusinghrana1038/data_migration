@@ -1,0 +1,17 @@
+# Platform-wide canonical logical types
+canonical_types:
+  - STRING
+  - INTEGER
+  - BIGINT
+  - DECIMAL
+  - FLOAT
+  - DOUBLE
+  - BOOLEAN
+  - DATE
+  - TIME
+  - TIMESTAMP_NTZ
+  - TIMESTAMP_TZ
+  - BINARY
+  - JSON
+  - ARRAY
+  - STRUCT

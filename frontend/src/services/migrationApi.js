@@ -1,0 +1,343 @@
+import axios from 'axios';
+import { MIGRATION_API_BASE_URL, MIGRATION_WS_BASE_URL } from '../BaseUrls';
+import { getRequestLoadingMessage, loadingTracker } from './loadingTracker';
+
+const migratorHttp = axios.create({
+  baseURL: MIGRATION_API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+const stopTracking = (config) => {
+  if (config?._loaderTracked) {
+    config._loaderTracked = false;
+    loadingTracker.stop(config._loaderMessage);
+  }
+};
+
+migratorHttp.interceptors.request.use(
+  (config) => {
+    if (!config.skipLoader && !config._loaderTracked) {
+      config._loaderTracked = true;
+      config._loaderMessage = getRequestLoadingMessage(config);
+      loadingTracker.start(config._loaderMessage);
+    }
+    return config;
+  },
+  (error) => {
+    stopTracking(error?.config);
+    return Promise.reject(error);
+  },
+);
+
+migratorHttp.interceptors.response.use(
+  (response) => {
+    stopTracking(response.config);
+    return response;
+  },
+  (error) => {
+    stopTracking(error?.config);
+    return Promise.reject(error);
+  },
+);
+
+export function formatApiError(error, fallback = 'Request failed') {
+  const data = error?.response?.data;
+  if (data && typeof data === 'object') {
+    if (data.message) {
+      return data.error ? `${data.error}: ${data.message}` : data.message;
+    }
+    if (Array.isArray(data.detail)) {
+      return data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
+    }
+    if (typeof data.detail === 'string') {
+      return data.detail;
+    }
+  }
+  return error?.message || fallback;
+}
+
+export function buildWsUrl(path) {
+  if (MIGRATION_WS_BASE_URL) {
+    const trimmed = MIGRATION_WS_BASE_URL.replace(/\/+$/, '');
+    return `${trimmed}${path}`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}${path}`;
+}
+
+export const migrationApi = {
+  // 1. System & Knowledge Base
+  async getHealth(options = {}) {
+    const res = await migratorHttp.get('/health', { skipLoader: options.skipLoader ?? true });
+    return res.data;
+  },
+
+  async getPathways(options = {}) {
+    const res = await migratorHttp.get('/pathways', { skipLoader: options.skipLoader });
+    return res.data;
+  },
+
+  async listTemplates(params = {}, options = {}) {
+    const res = await migratorHttp.get('/templates', {
+      params,
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async createTemplate(payload) {
+    const res = await migratorHttp.post('/templates', payload);
+    return res.data;
+  },
+
+  async updateTemplate(templateId, payload) {
+    const res = await migratorHttp.patch(`/templates/${templateId}`, payload);
+    return res.data;
+  },
+
+  // 2. Migration Configuration & History
+  async createMigration(payload) {
+    const res = await migratorHttp.post('/migrations', payload);
+    return res.data;
+  },
+
+  async listMigrations(options = {}) {
+    const res = await migratorHttp.get('/migrations', { skipLoader: options.skipLoader });
+    return res.data;
+  },
+
+  async getMigration(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async updateMigration(migrationId, payload) {
+    const res = await migratorHttp.patch(`/migrations/${migrationId}`, payload);
+    return res.data;
+  },
+
+  async deleteMigration(migrationId) {
+    await migratorHttp.delete(`/migrations/${migrationId}`);
+  },
+
+  // 3. Discovery, Mappings & Dependency Graph
+  async testConnections(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/connections/test`);
+    return res.data;
+  },
+
+  async triggerDiscovery(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/discovery`);
+    return res.data;
+  },
+
+  async getDiscovery(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/discovery`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async getCompatibility(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/mappings`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async overrideCanonicalObject(migrationId, objectId, payload) {
+    const res = await migratorHttp.patch(
+      `/migrations/${migrationId}/mappings/${objectId}`,
+      payload,
+    );
+    return res.data;
+  },
+
+  async recommendMappings(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/mappings`);
+    return res.data;
+  },
+
+  async applyMappingTemplate(migrationId, templateId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/mappings/apply-template`, {
+      template_id: templateId || null,
+    });
+    return res.data;
+  },
+
+  async getDependencyGraph(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/dependency-graph`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  // 4. Plans, Waves & Approval
+  async generatePlan(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/plan`);
+    return res.data;
+  },
+
+  async getLatestPlan(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/plan`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async approvePlan(migrationId, payload) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/plan/approve`, payload);
+    return res.data;
+  },
+
+  async listWaves(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/waves`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async approveWave(migrationId, waveNumber, payload) {
+    const res = await migratorHttp.post(
+      `/migrations/${migrationId}/waves/${waveNumber}/approve`,
+      payload,
+    );
+    return res.data;
+  },
+
+  // 6. Execution, Progress, Retries & Logs
+  async executeMigration(migrationId, waveNumber = null) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/execute`, null, {
+      params: waveNumber !== null ? { wave_number: waveNumber } : undefined,
+    });
+    return res.data;
+  },
+
+  async getMigrationStatus(migrationId) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/status`, {
+      skipLoader: true,
+    });
+    return res.data;
+  },
+
+  async listPartitions(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/partitions`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async retryFailedPartitions(migrationId, waveNumber = null) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/retry`, null, {
+      params: waveNumber !== null ? { wave_number: waveNumber } : undefined,
+    });
+    return res.data;
+  },
+
+  async cancelMigration(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/cancel`);
+    return res.data;
+  },
+
+  async getExecutionLogs(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/logs`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+    async triggerCdcSync(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/cdc/sync`);
+    return res.data;
+  },
+
+  async getCdcStatus(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/cdc/status`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  // Data Quality (DQ) Rules
+  async listQualityRules(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/quality/rules`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async createQualityRule(migrationId, payload) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules`, payload);
+    return res.data;
+  },
+
+  async deleteQualityRule(migrationId, ruleId) {
+    await migratorHttp.delete(`/migrations/${migrationId}/quality/rules/${ruleId}`);
+  },
+
+  // Quarantine Zone
+  async listQuarantineRecords(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/quarantine`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async promoteQuarantineRecord(migrationId, recordId, status) {
+    const res = await migratorHttp.post(
+      `/migrations/${migrationId}/quarantine/${recordId}/promote`,
+      { status },
+    );
+    return res.data;
+  },
+  
+  // 6. Validation & Report
+  async triggerValidation(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/validation`);
+    return res.data;
+  },
+
+  async getValidationResults(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/validation`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async getMigrationReport(migrationId, options = {}) {
+    const res = await migratorHttp.get(`/migrations/${migrationId}/report`, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async browseCatalog(payload = {}, options = {}) {
+    const res = await migratorHttp.post('/catalog/browse', payload, {
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  createProgressSocket(migrationId, { onMessage, onError, onClose } = {}) {
+    const ws = new WebSocket(buildWsUrl(`/ws/migrations/${migrationId}/progress`));
+    ws.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data);
+        if (onMessage) onMessage(parsed);
+      } catch {
+        // ignore malformed message
+      }
+    };
+    ws.onerror = (err) => {
+      if (onError) onError(err);
+    };
+    ws.onclose = (ev) => {
+      if (onClose) onClose(ev);
+    };
+    return ws;
+  },
+};

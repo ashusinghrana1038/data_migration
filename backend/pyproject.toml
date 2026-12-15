@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dep-migrator-accelerator"
+version = "0.1.0"
+description = "Enterprise Data Migration Platform — Pathway-agnostic backend engine"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "pyyaml>=6.0",
+    "sqlglot>=25.0",
+    "pyarrow>=14.0",
+    "snowflake-connector-python>=3.6",
+    "databricks-sdk>=0.20",
+    "azure-identity>=1.15",
+    "azure-keyvault-secrets>=4.8",
+    "azure-storage-file-datalake>=12.14",
+    "boto3>=1.34",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "ruff>=0.4",
+]
+spark = [
+    "pyspark>=3.5,<4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".."]

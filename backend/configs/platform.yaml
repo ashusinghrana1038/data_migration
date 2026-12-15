@@ -1,0 +1,14 @@
+# Global platform defaults (pathway-agnostic)
+engine:
+  default_partition_rows: 25000000
+  small_table_threshold_rows: 500000
+  max_partition_concurrency: 8
+  max_partition_retries: 3
+  parquet_compression: zstd
+  staging_retention_days: 7
+
+validation:
+  row_count_tolerance_pct: 0.0
+  enable_null_check: true
+  enable_aggregate_check: true
+  enable_schema_check: true

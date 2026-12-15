@@ -1,0 +1,30 @@
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+}
+
+.login-page__panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 40px;
+}
+
+.login-page__panel--form {
+  background-color: var(--color-surface-light);
+}
+
+.login-page__panel--showcase {
+  background-color: var(--color-surface-dark);
+}
+
+@media (max-width: 960px) {
+  .login-page {
+    grid-template-columns: 1fr;
+  }
+
+  .login-page__panel {
+    padding: 40px 24px;
+  }
+}

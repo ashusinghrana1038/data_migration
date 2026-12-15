@@ -1,0 +1,510 @@
+"""Steps 5–11: Pathway-agnostic Migration Orchestrator with partition-level recovery."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from backend.app.connectors.base import PartitionSpec, TableMetadata
+from backend.app.connectors.registry import ConnectorRegistry, get_connector_registry
+from backend.app.core.exceptions import ConflictError
+from backend.app.db.models import (
+    CanonicalObject,
+    ExecutionLog,
+    Migration,
+    MigrationPlan,
+    MigrationStatus,
+    MigrationWave,
+    PartitionManifest,
+    PartitionStatus,
+    ValidationResult,
+    ValidationStatus,
+)
+from backend.app.engine.execution.job_dispatcher import JobDispatcher
+from backend.app.engine.mapping.dependency_graph import topological_sort_objects
+from backend.app.engine.validation.validator import ValidationEngine
+
+
+class MigrationOrchestrator:
+    """Executes an approved MigrationPlan deterministically across Steps 5–11."""
+
+    def __init__(
+        self,
+        connector_registry: ConnectorRegistry | None = None,
+        dispatcher: JobDispatcher | None = None,
+        validator: ValidationEngine | None = None,
+    ) -> None:
+        self.connector_registry = connector_registry or get_connector_registry()
+        self.dispatcher = dispatcher or JobDispatcher()
+        self.validator = validator or ValidationEngine(connector_registry=self.connector_registry)
+
+    def execute(
+        self,
+        migration: Migration,
+        db: Session,
+        *,
+        retry_only: bool = False,
+        wave_number: int | None = None,
+    ) -> Migration:
+        plan = (
+            db.query(MigrationPlan)
+            .filter(MigrationPlan.migration_id == migration.id, MigrationPlan.is_approved.is_(True))
+            .order_by(MigrationPlan.version.desc())
+            .first()
+        )
+        if plan is None:
+            raise ConflictError("Migration requires an approved plan before execution.")
+
+        wave: MigrationWave | None = None
+        allowed_tables: set[str] | None = None
+        if wave_number is not None:
+            wave = (
+                db.query(MigrationWave)
+                .filter(
+                    MigrationWave.migration_id == migration.id,
+                    MigrationWave.wave_number == wave_number,
+                )
+                .first()
+            )
+            if wave is None:
+                raise ConflictError(f"Wave {wave_number} not found.")
+            if wave.status not in {"APPROVED", "FAILED"}:
+                raise ConflictError(f"Wave {wave_number} must be APPROVED before execution (status={wave.status}).")
+            allowed_tables = set(wave.tables)
+            wave.status = "RUNNING"
+            db.commit()
+
+        adapters = self.dispatcher.get_adapters(migration)
+        src = self.connector_registry.get_source(migration.source_type)
+        dst = self.connector_registry.get_destination(migration.destination_type)
+
+        objects = (
+            db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).all()
+        )
+        ordered = topological_sort_objects(objects)
+
+        migration.status = MigrationStatus.RUNNING.value
+        migration.error_message = None
+        db.commit()
+
+        try:
+            src.connect(migration.source_config, adapters.secrets)
+            dst.connect(migration.destination_config, adapters.secrets)
+
+            # Step 5: Target Preparation (skip if retrying failed partitions only)
+            if migration.migrate_schema and not retry_only:
+                migration.current_step = 5
+                db.commit()
+                prep_payload = [
+                    {
+                        "object_type": o.object_type,
+                        "source_fqn": o.source_fqn,
+                        "target_fqn": o.target_fqn,
+                        "target_schema": o.target_schema,
+                    }
+                    for o in ordered
+                    if o.object_type in {"schema", "table"}
+                ]
+                created = dst.create_target_objects(prep_payload)
+                self._log(db, migration.id, 5, "INFO", f"Prepared {len(created)} target objects.")
+
+            # Steps 6–8: Partitioned Extraction, Staging & Loading
+            if migration.migrate_data:
+                self._ensure_partition_manifests(migration, plan, ordered, db)
+                self._execute_data_movement(
+                    migration, plan, ordered, src, dst, adapters, db, allowed_tables=allowed_tables
+                )
+
+            # Step 9: Deferred Metadata (views, constraints, and converted code objects)
+            if migration.migrate_schema:
+                migration.current_step = 9
+                db.commit()
+                deferred = []
+                for o in ordered:
+                    if o.object_type in {"schema", "table"}:
+                        continue
+                    if o.compatibility_status in {"MANUAL", "SKIPPED"}:
+                        continue
+                    stmts = (o.target_schema or {}).get("statements") or []
+                    deferred.append(
+                        {
+                            "object_type": o.object_type,
+                            "source_fqn": o.source_fqn,
+                            "target_fqn": o.target_fqn,
+                            "translated_sql": o.translated_sql,
+                            "statements": stmts,
+                            "name": f"pk_{o.target_fqn.split('.')[-1]}",
+                            "columns": o.source_schema.get("primary_keys", []),
+                        }
+                    )
+                if deferred:
+                    dst.apply_metadata(deferred)
+                    self._log(db, migration.id, 9, "INFO", f"Applied {len(deferred)} deferred objects.")
+
+            # Step 10: Validation & Reconciliation
+            migration.status = MigrationStatus.VALIDATING.value
+            migration.current_step = 10
+            db.commit()
+            val_results = self.validator.validate_migration(migration, db)
+            any_failed = any(r.status == ValidationStatus.FAIL.value for r in val_results)
+
+            # Step 11: Completion
+            migration.current_step = 11
+            if any_failed:
+                migration.status = MigrationStatus.FAILED.value
+                migration.error_message = "One or more validation checks failed."
+                if wave is not None:
+                    wave.status = "FAILED"
+                else:
+                    db.query(MigrationWave).filter(MigrationWave.migration_id == migration.id).update(
+                        {"status": "FAILED"}
+                    )
+            else:
+                migration.status = MigrationStatus.COMPLETED.value
+                if wave is not None:
+                    wave.status = "COMPLETED"
+                else:
+                    db.query(MigrationWave).filter(MigrationWave.migration_id == migration.id).update(
+                        {"status": "COMPLETED"}
+                    )
+            self._log(
+                db,
+                migration.id,
+                11,
+                "ERROR" if any_failed else "INFO",
+                f"Migration finished with status '{migration.status}'.",
+            )
+            db.commit()
+            return migration
+
+        except Exception as exc:
+            migration.status = MigrationStatus.FAILED.value
+            migration.error_message = str(exc)
+            if wave is not None:
+                wave.status = "FAILED"
+            self._log(db, migration.id, migration.current_step, "ERROR", str(exc))
+            db.commit()
+            raise
+        finally:
+            src.close()
+            dst.close()
+
+    def _ensure_partition_manifests(
+        self,
+        migration: Migration,
+        plan: MigrationPlan,
+        ordered: list[CanonicalObject],
+        db: Session,
+    ) -> None:
+        existing = (
+            db.query(PartitionManifest)
+            .filter(PartitionManifest.plan_id == plan.id)
+            .all()
+        )
+        existing_keys = {(p.table_fqn, p.partition_index) for p in existing}
+
+        new_manifests: list[PartitionManifest] = []
+        for obj in ordered:
+            if obj.object_type != "table":
+                continue
+            strategy = plan.partition_strategies.get(obj.source_fqn, {})
+            num_parts = int(strategy.get("num_partitions", 1))
+            part_rows = int(strategy.get("partition_rows", 1))
+            for idx in range(num_parts):
+                if (obj.source_fqn, idx) in existing_keys:
+                    continue
+                new_manifests.append(
+                    PartitionManifest(
+                        migration_id=migration.id,
+                        plan_id=plan.id,
+                        table_fqn=obj.source_fqn,
+                        partition_index=idx,
+                        range_start=str(idx * part_rows) if num_parts > 1 else None,
+                        range_end=str((idx + 1) * part_rows) if num_parts > 1 else None,
+                        status=PartitionStatus.PENDING.value,
+                    )
+                )
+        if new_manifests:
+            db.add_all(new_manifests)
+            db.commit()
+
+    def _execute_data_movement(
+        self,
+        migration: Migration,
+        plan: MigrationPlan,
+        ordered: list[CanonicalObject],
+        src: Any,
+        dst: Any,
+        adapters: Any,
+        db: Session,
+        *,
+        allowed_tables: set[str] | None = None,
+    ) -> None:
+        staging_prefix = self.dispatcher.staging_prefix(migration)
+        table_objs = {
+            o.source_fqn: o
+            for o in ordered
+            if o.object_type == "table" and (allowed_tables is None or o.source_fqn in allowed_tables)
+        }
+
+        use_spark_batch = hasattr(self.dispatcher, "dispatch_spark_transform") and bool(
+            getattr(adapters.compute, "config_volume_path", "")
+        )
+        spark_batch_items: list[dict[str, Any]] = []
+        spark_batch_manifests: list[PartitionManifest] = []
+        spark_batch_targets: list[tuple[str, str, list[str]]] = []
+
+        for table_fqn, obj in table_objs.items():
+            manifests = (
+                db.query(PartitionManifest)
+                .filter(
+                    PartitionManifest.plan_id == plan.id,
+                    PartitionManifest.table_fqn == table_fqn,
+                )
+                .order_by(PartitionManifest.partition_index)
+                .all()
+            )
+            tbl_meta = self._to_table_metadata(obj)
+
+            # Steps 6 & 7: Extract & stage only PENDING or FAILED partitions
+            for pm in manifests:
+                if pm.status == PartitionStatus.LOADED.value:
+                    continue
+                if pm.status != PartitionStatus.STAGED.value or not pm.staging_uri:
+                    migration.current_step = 6
+                    db.commit()
+                    try:
+                        spec = PartitionSpec(
+                            table_fqn=table_fqn,
+                            partition_index=pm.partition_index,
+                            range_start=pm.range_start,
+                            range_end=pm.range_end,
+                        )
+                        res = src.extract_data(tbl_meta, spec, staging_prefix, adapters.storage)
+                        pm.staging_uri = res.staging_uri
+                        pm.row_count = res.row_count
+                        pm.checksum = res.checksum
+                        pm.status = PartitionStatus.STAGED.value
+                        pm.error_message = None
+                        migration.current_step = 7
+                        db.commit()
+                    except Exception as exc:
+                        pm.status = PartitionStatus.FAILED.value
+                        pm.retry_count += 1
+                        pm.error_message = str(exc)
+                        db.commit()
+                        raise
+
+            # Write manifest.json for the table
+            self.dispatcher.write_table_manifest(
+                adapters,
+                migration.id,
+                table_fqn,
+                [
+                    {
+                        "partition_index": pm.partition_index,
+                        "staging_uri": pm.staging_uri,
+                        "row_count": pm.row_count,
+                        "checksum": pm.checksum,
+                    }
+                    for pm in manifests
+                ],
+            )
+
+            # Step 8: Collect for batch Spark job OR load directly via DestinationConnector
+            to_load = [pm for pm in manifests if pm.status != PartitionStatus.LOADED.value]
+            if to_load:
+                uris = [pm.staging_uri for pm in to_load if pm.staging_uri]
+                if use_spark_batch:
+                    transformed_uri = (
+                        f"{staging_prefix}/{table_fqn.replace('.', '/')}/transformed"
+                        if migration.destination_type != "databricks"
+                        else None
+                    )
+                    from backend.app.db.models import DataQualityRule
+
+                    dq_rows = (
+                        db.query(DataQualityRule)
+                        .filter(
+                            DataQualityRule.migration_id == migration.id,
+                            DataQualityRule.table_fqn == table_fqn.upper(),
+                            DataQualityRule.enabled.is_(True),
+                        )
+                        .all()
+                    )
+                    spark_batch_items.append(
+                        {
+                            "table_fqn": table_fqn,
+                            "target_fqn": obj.target_fqn,
+                            "staging_uris": uris,
+                            "transformed_staging_uri": transformed_uri,
+                            "column_mappings": obj.target_schema.get("columns", []),
+                            "dq_rules": [
+                                {"column_name": r.column_name, "rule_type": r.rule_type, "params": r.params, "action": r.action}
+                                for r in dq_rows
+                            ],
+                            "quarantine_uri": f"{staging_prefix}/{table_fqn.replace('.', '/')}/quarantine",
+                            "overwrite": (migration.migration_type == "full"),
+                        }
+                    )
+                    spark_batch_manifests.extend(to_load)
+                    if transformed_uri:
+                        spark_batch_targets.append((obj.target_fqn, table_fqn, [transformed_uri]))
+                else:
+                    migration.current_step = 8
+                    db.commit()
+                    try:
+                        dst.load_data(obj.target_fqn, uris, adapters.storage)
+                        for pm in to_load:
+                            pm.status = PartitionStatus.LOADED.value
+                            pm.error_message = None
+                        db.commit()
+                    except Exception as exc:
+                        for pm in to_load:
+                            pm.status = PartitionStatus.FAILED.value
+                            pm.retry_count += 1
+                            pm.error_message = str(exc)
+                        db.commit()
+                        raise
+                    self._log(
+                        db,
+                        migration.id,
+                        8,
+                        "INFO",
+                        f"Loaded {len(manifests)} partition(s) into {obj.target_fqn}.",
+                        table_fqn=table_fqn,
+                    )
+
+        if use_spark_batch and spark_batch_items:
+            migration.current_step = 8
+            db.commit()
+            try:
+                run_info = self.dispatcher.dispatch_spark_transform(
+                    adapters,
+                    migration.id,
+                    "batch",
+                    {
+                        "run_manifest_payload": {
+                            "migration_id": migration.id,
+                            "source_type": migration.source_type,
+                            "destination_type": migration.destination_type,
+                            "items": spark_batch_items,
+                        }
+                    },
+                )
+                for target_fqn, _, transformed_uris in spark_batch_targets:
+                    dst.load_data(target_fqn, transformed_uris, adapters.storage)
+                for pm in spark_batch_manifests:
+                    pm.status = PartitionStatus.LOADED.value
+                    pm.error_message = None
+                db.commit()
+                self._log(
+                    db,
+                    migration.id,
+                    8,
+                    "INFO",
+                    f"Spark batch job completed for {len(spark_batch_items)} tables "
+                    f"(run_id={run_info.get('run_id')}, url={run_info.get('run_page_url')}).",
+                )
+                if run_info.get("logs"):
+                    self._log(db, migration.id, 8, "INFO", run_info["logs"])
+            except Exception as exc:
+                for pm in spark_batch_manifests:
+                    pm.status = PartitionStatus.FAILED.value
+                    pm.retry_count += 1
+                    pm.error_message = str(exc)
+                db.commit()
+                raise
+
+    @staticmethod
+    def _to_table_metadata(obj: CanonicalObject) -> TableMetadata:
+        parts = obj.source_fqn.split(".")
+        return TableMetadata(
+            database=parts[0] if len(parts) >= 3 else "default",
+            schema=parts[1] if len(parts) >= 2 else "default",
+            name=parts[-1],
+            row_count=int(obj.source_schema.get("row_count", 0)),
+            size_bytes=int(obj.source_schema.get("size_bytes", 0)),
+        )
+
+    @staticmethod
+    def _log(
+        db: Session,
+        migration_id: str,
+        step: int,
+        level: str,
+        message: str,
+        table_fqn: str | None = None,
+    ) -> None:
+        db.add(
+            ExecutionLog(
+                migration_id=migration_id,
+                step=step,
+                table_fqn=table_fqn,
+                level=level,
+                message=message,
+            )
+        )
+        db.commit()
+
+    def build_report(self, migration: Migration, db: Session) -> dict[str, Any]:
+        objects = db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).all()
+        partitions = (
+            db.query(PartitionManifest).filter(PartitionManifest.migration_id == migration.id).all()
+        )
+        validations = (
+            db.query(ValidationResult).filter(ValidationResult.migration_id == migration.id).all()
+        )
+        manual_or_skipped = [
+            {
+                "source_fqn": o.source_fqn,
+                "object_type": o.object_type,
+                "status": "Excluded" if o.excluded else o.compatibility_status,
+                "warnings": o.warnings or [],
+            }
+            for o in objects
+            if o.excluded or o.compatibility_status in {"MANUAL", "SKIPPED"}
+        ]
+        failed_partitions = [
+            {
+                "table_fqn": p.table_fqn,
+                "partition_index": p.partition_index,
+                "retry_count": p.retry_count,
+                "error_message": p.error_message or "Unknown error",
+            }
+            for p in partitions
+            if p.status == "FAILED"
+        ]
+        return {
+            "migration_id": migration.id,
+            "name": migration.name,
+            "pathway": f"{migration.source_type} -> {migration.destination_type}",
+            "cloud_target": migration.cloud_target,
+            "status": migration.status,
+            "current_step": migration.current_step,
+            "summary": {
+                "total_objects": len(objects),
+                "total_partitions": len(partitions),
+                "total_rows_staged": sum(p.row_count for p in partitions),
+                "retries_total": sum(p.retry_count for p in partitions),
+                "validation_passed": sum(1 for v in validations if v.status == "PASS"),
+                "validation_failed": sum(1 for v in validations if v.status == "FAIL"),
+                "manual_or_skipped": len(manual_or_skipped),
+                "failed_partitions": len(failed_partitions),
+            },
+            "manual_or_skipped_objects": manual_or_skipped,
+            "failed_partitions": failed_partitions,
+            "validations": [
+                {
+                    "table_fqn": v.table_fqn,
+                    "check_type": v.check_type,
+                    "source_value": v.source_value,
+                    "target_value": v.target_value,
+                    "status": v.status,
+                }
+                for v in validations
+            ],
+            "created_at": migration.created_at,
+            "updated_at": migration.updated_at,
+        }

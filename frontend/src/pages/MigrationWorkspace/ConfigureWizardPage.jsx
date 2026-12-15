@@ -1,0 +1,726 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AWS_CONFIG_TYPE } from '../../BaseUrls';
+import { useUI } from '../../hooks/useUI';
+import { formatApiError, migrationApi } from '../../services/migrationApi';
+import { StatusPill } from '../../shared/components/StatusPill';
+
+export function ConfigureWizardPage({
+  migration,
+  pathwaysInfo,
+  onNavigate,
+  onMigrationCreated,
+  onMigrationUpdated,
+}) {
+  const isEditing = Boolean(migration?.id);
+  const [subStep, setSubStep] = useState(1);
+  const [catalogDbs, setCatalogDbs] = useState([]);
+  const [catalogSchemas, setCatalogSchemas] = useState([]);
+  const [catalogTables, setCatalogTables] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const { enqueueSnackbar } = useUI();
+
+  // Sub-step 1 state
+  const [migrationName, setMigrationName] = useState(migration?.name || 'Snowflake_to_Databricks');
+  const [sourceType, setSourceType] = useState(migration?.source_type || 'snowflake');
+  const [destType, setDestType] = useState(migration?.destination_type || 'databricks');
+  const [cloudTarget, setCloudTarget] = useState(
+    migration?.cloud_target || (AWS_CONFIG_TYPE ? 'aws' : 'azure'),
+  );
+  const [useEnvDefaults, setUseEnvDefaults] = useState(true);
+
+  // Source config fields (Snowflake defaults)
+  const [srcAccount, setSrcAccount] = useState(migration?.source_config?.account || '');
+  const [srcUser, setSrcUser] = useState(migration?.source_config?.user || '');
+  const [srcWarehouse, setSrcWarehouse] = useState(migration?.source_config?.warehouse || '');
+  const [srcRole, setSrcRole] = useState(migration?.source_config?.role || '');
+  const [srcPasswordRef, setSrcPasswordRef] = useState(
+    migration?.source_config?.password || 'env:SNOWFLAKE_PASSWORD',
+  );
+  const [sourceDb, setSourceDb] = useState(
+    migration?.scope?.database || migration?.source_config?.database || '',
+  );
+
+  // Destination config fields (Databricks defaults)
+  const [dstHost, setDstHost] = useState(migration?.destination_config?.host || '');
+  const [dstTokenRef, setDstTokenRef] = useState(
+    migration?.destination_config?.token || 'env:DATABRICKS_TOKEN',
+  );
+  const [dstCatalog, setDstCatalog] = useState(migration?.destination_config?.catalog || '');
+  const [dstWarehouseId, setDstWarehouseId] = useState(
+    migration?.destination_config?.sql_warehouse_id || '',
+  );
+  const appliedSourceDefaults = useRef(new Set());
+  const appliedDestinationDefaults = useRef(new Set());
+
+  useEffect(() => {
+    if (isEditing) return;
+    const sourceDefaults = pathwaysInfo?.connection_defaults?.sources?.[sourceType];
+    const destinationDefaults = pathwaysInfo?.connection_defaults?.destinations?.[destType];
+    if (sourceDefaults && !appliedSourceDefaults.current.has(sourceType)) {
+      appliedSourceDefaults.current.add(sourceType);
+      setSrcAccount((value) => value || sourceDefaults.account || '');
+      setSrcUser((value) => value || sourceDefaults.user || '');
+      setSrcWarehouse((value) => value || sourceDefaults.warehouse || '');
+      setSrcRole((value) => value || sourceDefaults.role || '');
+      setSourceDb((value) => value || sourceDefaults.database || '');
+      setSrcPasswordRef((value) =>
+        !value || value === 'env:SNOWFLAKE_PASSWORD'
+          ? sourceDefaults.password || value
+          : value,
+      );
+    }
+    if (destinationDefaults && !appliedDestinationDefaults.current.has(destType)) {
+      appliedDestinationDefaults.current.add(destType);
+      setDstHost((value) => value || destinationDefaults.host || '');
+      setDstTokenRef((value) =>
+        !value || value === 'env:DATABRICKS_TOKEN'
+          ? destinationDefaults.token || value
+          : value,
+      );
+      setDstCatalog((value) => value || destinationDefaults.catalog || '');
+      setDstWarehouseId((value) => value || destinationDefaults.sql_warehouse_id || '');
+    }
+  }, [isEditing, pathwaysInfo, sourceType, destType]);
+
+  // Sub-step 2 state (Scope)
+  const [schemasInput, setSchemasInput] = useState(
+    (migration?.scope?.schemas || []).join(', '),
+  );
+  const [tablesInput, setTablesInput] = useState(
+    (migration?.scope?.tables || []).join(', '),
+  );
+  const [migrateSchema, setMigrateSchema] = useState(migration?.migrate_schema ?? true);
+  const [migrateData, setMigrateData] = useState(migration?.migrate_data ?? true);
+
+  // Sub-step 3 state (Mode, templates)
+  const [migrationType, setMigrationType] = useState(migration?.migration_type || 'full');
+  const [autoPrepare, setAutoPrepare] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [templateId, setTemplateId] = useState(migration?.template_id || '');
+  const [connTestResult, setConnTestResult] = useState(null);
+
+  // AI NL-to-Config assistant
+  const [promptInput, setPromptInput] = useState('');
+  const [userPromptText, setUserPromptText] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await migrationApi.listTemplates(
+          { source_type: sourceType, destination_type: destType },
+          { skipLoader: true },
+        );
+        if (!cancelled && Array.isArray(res)) {
+          setTemplates(res);
+        }
+      } catch {
+        // ignore if backend offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceType, destType, templateId]);
+
+  useEffect(() => {
+    if (subStep !== 2 || catalogDbs.length > 0 || catalogLoading) return;
+    let cancelled = false;
+    (async () => {
+      setCatalogLoading(true);
+      try {
+        const dbRes = await migrationApi.browseCatalog(
+          { source_type: sourceType, cloud_target: cloudTarget },
+          { skipLoader: true },
+        );
+        if (!cancelled) {
+          setCatalogDbs(dbRes.databases || []);
+        }
+      } catch {
+        // user can still type manually if catalog browse fails
+      } finally {
+        if (!cancelled) setCatalogLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subStep, sourceType, cloudTarget]);
+
+  const parsedSchemas = useMemo(
+    () =>
+      schemasInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [schemasInput],
+  );
+
+  const parsedTables = useMemo(
+    () =>
+      tablesInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [tablesInput],
+  );
+
+  const requestPayload = useMemo(() => {
+    const sourceConfig = useEnvDefaults
+      ? {
+        ...(srcAccount ? { account: srcAccount } : {}),
+        ...(srcUser ? { user: srcUser } : {}),
+        ...(srcWarehouse ? { warehouse: srcWarehouse } : {}),
+        ...(srcRole ? { role: srcRole } : {}),
+        ...(sourceDb ? { database: sourceDb } : {}),
+        ...(srcPasswordRef ? { password: srcPasswordRef } : {}),
+      }
+      : {
+        account: srcAccount,
+        user: srcUser,
+        warehouse: srcWarehouse,
+        role: srcRole,
+        database: sourceDb,
+        password: srcPasswordRef,
+      };
+
+    const destConfig = useEnvDefaults
+      ? {
+        ...(dstHost ? { host: dstHost } : {}),
+        ...(dstTokenRef ? { token: dstTokenRef } : {}),
+        ...(dstCatalog ? { catalog: dstCatalog } : {}),
+        ...(dstWarehouseId ? { sql_warehouse_id: dstWarehouseId } : {}),
+      }
+      : {
+        host: dstHost,
+        token: dstTokenRef,
+        catalog: dstCatalog,
+        sql_warehouse_id: dstWarehouseId,
+      };
+
+    return {
+      name: migrationName,
+      source_type: sourceType,
+      destination_type: destType,
+      source_config: sourceConfig,
+      destination_config: destConfig,
+      scope: {
+        database: sourceDb,
+        schemas: parsedSchemas,
+        tables: parsedTables,
+      },
+      migration_type: migrationType,
+      migrate_schema: migrateSchema,
+      migrate_data: migrateData,
+      cloud_target: cloudTarget,
+      template_id: templateId || null,
+      auto_prepare: autoPrepare,
+    };
+  }, [
+    useEnvDefaults,
+    srcAccount,
+    srcUser,
+    srcWarehouse,
+    srcRole,
+    sourceDb,
+    srcPasswordRef,
+    dstHost,
+    dstTokenRef,
+    dstCatalog,
+    dstWarehouseId,
+    migrationName,
+    sourceType,
+    destType,
+    parsedSchemas,
+    parsedTables,
+    migrationType,
+    migrateSchema,
+    migrateData,
+    cloudTarget,
+    templateId,
+    autoPrepare,
+  ]);
+
+  const handleTestConnections = async () => {
+    if (!isEditing) {
+      enqueueSnackbar(
+        'Save/Create the migration first, or click "Create & prepare" to test live connections.',
+        { variant: 'info' },
+      );
+      return;
+    }
+    try {
+      const res = await migrationApi.testConnections(migration.id);
+      setConnTestResult(res);
+      enqueueSnackbar('Source and destination connections verified.', { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Connection test failed.'), { variant: 'error' });
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!migrationName.trim()) {
+      enqueueSnackbar('Migration name is required.', { variant: 'warning' });
+      return;
+    }
+
+    try {
+      if (isEditing) {
+        const updated = await migrationApi.updateMigration(migration.id, {
+          name: requestPayload.name,
+          scope: requestPayload.scope,
+          migration_type: requestPayload.migration_type,
+          migrate_schema: requestPayload.migrate_schema,
+          migrate_data: requestPayload.migrate_data,
+          cloud_target: requestPayload.cloud_target,
+        });
+        if (onMigrationUpdated) onMigrationUpdated(updated);
+        enqueueSnackbar('Migration configuration updated.', { variant: 'success' });
+        onNavigate('overview');
+      } else {
+        const created = await migrationApi.createMigration(requestPayload);
+        if (onMigrationCreated) onMigrationCreated(created);
+        enqueueSnackbar(
+          created.status === 'PLANNING'
+            ? 'Migration created, discovered, analyzed, and plan generated!'
+            : `Migration created (${created.status}).`,
+          { variant: 'success' },
+        );
+        onNavigate(created.status === 'PLANNING' ? 'analyze' : 'discover');
+      }
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to save migration.'), { variant: 'error' });
+    }
+  };
+
+  const handleSendPrompt = (e) => {
+    e.preventDefault();
+    const text = promptInput.trim();
+    if (!text) return;
+    setUserPromptText(text);
+    const lower = text.toLowerCase();
+    if (lower.includes('incremental') || lower.includes('cdc')) setMigrationType('incremental');
+    if (lower.includes('full')) setMigrationType('full');
+    if (lower.includes('aws')) setCloudTarget('aws');
+    if (lower.includes('azure')) setCloudTarget('azure');
+    setPromptInput('');
+    enqueueSnackbar('Updated draft configuration from prompt.', { variant: 'info' });
+  };
+
+  const sources = pathwaysInfo?.connectors?.sources || ['snowflake'];
+  const destinations = pathwaysInfo?.connectors?.destinations || ['databricks'];
+
+  return (
+    <div className="wp-page">
+      <div className="wp-page-header">
+        <div>
+          <div className="wp-eyebrow">
+            STEP 1 OF 11 · {isEditing ? `EDIT ${migration.shortId}` : 'NEW MIGRATION CONFIGURATION'}
+          </div>
+          <h1 className="wp-page-title">
+            {subStep === 1
+              ? isEditing
+                ? `Configure ${migration.name}`
+                : 'New migration'
+              : subStep === 2
+                ? 'Choose what to migrate'
+                : 'Mode, rules and review'}
+          </h1>
+          <p className="wp-page-subtitle">
+            Credentials must be secret references (`env:...`, `kv:...`, or `sm:...`). Leaving connection fields empty uses backend `.env` defaults.
+          </p>
+        </div>
+        <div className="wp-header-actions">
+          {subStep > 1 && (
+            <button type="button" className="wp-btn wp-btn--secondary" onClick={() => setSubStep(subStep - 1)}>
+              Back
+            </button>
+          )}
+          {subStep < 3 ? (
+            <button type="button" className="wp-btn wp-btn--primary" onClick={() => setSubStep(subStep + 1)}>
+              Continue
+            </button>
+          ) : (
+            <button type="button" className="wp-btn wp-btn--primary" onClick={handleSubmit}>
+              {isEditing
+                ? 'Save changes'
+                : autoPrepare
+                  ? 'Create & prepare plan'
+                  : 'Create migration'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Sub-stepper */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+        {[
+          { num: 1, label: 'Pathway & connections' },
+          { num: 2, label: 'Scope' },
+          { num: 3, label: 'Mode, rules & review' },
+        ].map((step) => {
+          const isCurrent = subStep === step.num;
+          const isDone = subStep > step.num;
+          return (
+            <button
+              key={step.num}
+              type="button"
+              onClick={() => setSubStep(step.num)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 'var(--radius-lg)',
+                background: '#ffffff',
+                border: isCurrent ? '1.5px solid var(--color-brand-primary)' : '1px solid var(--color-border-light)',
+                cursor: 'pointer',
+                fontWeight: isCurrent ? 600 : 500,
+                fontSize: '0.8375rem',
+                color: 'var(--color-text-primary)',
+              }}
+            >
+              <span
+                className={`app-step-badge ${isDone ? 'app-step-badge--done' : isCurrent ? 'app-step-badge--active' : 'app-step-badge--pending'}`}
+                style={isCurrent ? { background: 'var(--color-brand-primary)', color: '#fff' } : undefined}
+              >
+                {step.num}
+              </span>
+              <span>{step.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {subStep === 1 && (
+        <div className="wp-grid-main-aside">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section className="wp-card">
+              <h2 className="wp-card-title" style={{ marginBottom: 14 }}>Migration & Cloud Target</h2>
+              <div className="wp-grid-2">
+                <div>
+                  <label className="input-field__label" htmlFor="cfg-name">Migration name</label>
+                  <input
+                    id="cfg-name"
+                    className="wp-input"
+                    value={migrationName}
+                    onChange={(e) => setMigrationName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="cfg-cloud">Cloud execution plane</label>
+                  <select
+                    id="cfg-cloud"
+                    className="wp-select"
+                    value={cloudTarget}
+                    onChange={(e) => setCloudTarget(e.target.value)}
+                  >
+                    <option value="azure">Azure (ADLS Gen2 / Key Vault)</option>
+                    <option value="aws">AWS (S3 / Secrets Manager)</option>
+                  </select>
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: '0.8125rem' }}>
+                <input
+                  type="checkbox"
+                  checked={useEnvDefaults}
+                  onChange={(e) => setUseEnvDefaults(e.target.checked)}
+                />
+                <span>Use backend `.env` defaults for any omitted connection fields</span>
+              </label>
+            </section>
+
+            <section className="wp-card">
+              <div className="wp-card-header">
+                <div>
+                  <h2 className="wp-card-title">Source connector</h2>
+                  <p className="wp-card-subtitle">Registered sources from /api/v1/pathways</p>
+                </div>
+                <StatusPill variant="info">{sourceType}</StatusPill>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                {sources.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`wp-filter-pill ${sourceType === s ? 'is-active' : ''}`}
+                    onClick={() => setSourceType(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <div className="wp-grid-2">
+                <div>
+                  <label className="input-field__label" htmlFor="src-account">Account / Host (optional)</label>
+                  <input id="src-account" className="wp-input" placeholder="e.g. nwc55683.us-east-1" value={srcAccount} onChange={(e) => setSrcAccount(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="src-db">Database</label>
+                  <input id="src-db" className="wp-input" value={sourceDb} onChange={(e) => setSourceDb(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="src-user">User (optional)</label>
+                  <input id="src-user" className="wp-input" value={srcUser} onChange={(e) => setSrcUser(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="src-wh">Warehouse (optional)</label>
+                  <input id="src-wh" className="wp-input" value={srcWarehouse} onChange={(e) => setSrcWarehouse(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="src-role">Role (optional)</label>
+                  <input id="src-role" className="wp-input" value={srcRole} onChange={(e) => setSrcRole(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="src-pass">Password secret ref</label>
+                  <input id="src-pass" className="wp-input wp-mono" placeholder="env:SNOWFLAKE_PASSWORD" value={srcPasswordRef} onChange={(e) => setSrcPasswordRef(e.target.value)} />
+                </div>
+              </div>
+            </section>
+
+            <section className="wp-card">
+              <div className="wp-card-header">
+                <div>
+                  <h2 className="wp-card-title">Destination connector</h2>
+                  <p className="wp-card-subtitle">Registered destinations from /api/v1/pathways</p>
+                </div>
+                <StatusPill variant="info">{destType}</StatusPill>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                {destinations.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`wp-filter-pill ${destType === d ? 'is-active' : ''}`}
+                    onClick={() => setDestType(d)}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+              <div className="wp-grid-2">
+                <div>
+                  <label className="input-field__label" htmlFor="dst-host">Host URL (optional)</label>
+                  <input id="dst-host" className="wp-input" placeholder="https://adb-...azuredatabricks.net" value={dstHost} onChange={(e) => setDstHost(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="dst-token">Token secret ref</label>
+                  <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="dst-cat">Catalog (optional)</label>
+                  <input id="dst-cat" className="wp-input" placeholder="e.g. dep_dev_databricks" value={dstCatalog} onChange={(e) => setDstCatalog(e.target.value)} />
+                </div>
+                <div>
+                  <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>
+                  <input id="dst-wh" className="wp-input" value={dstWarehouseId} onChange={(e) => setDstWarehouseId(e.target.value)} />
+                </div>
+              </div>
+
+              {isEditing && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
+                  <button type="button" className="wp-btn wp-btn--secondary" onClick={handleTestConnections}>
+                    Test both connections
+                  </button>
+                  {connTestResult && (
+                    <span style={{ fontSize: '0.8rem', color: 'var(--color-success)' }}>
+                      Source: {connTestResult.source?.status} · Destination: {connTestResult.destination?.status}
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {subStep === 2 && (
+        <div className="wp-grid-main-aside">
+          <section className="wp-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h2 className="wp-card-title" style={{ margin: 0 }}>Database, schemas & tables</h2>
+              {catalogLoading && (
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Loading catalog...</span>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <label className="input-field__label" htmlFor="scope-db">Source database</label>
+                {catalogDbs.length > 0 ? (
+                  <select
+                    id="scope-db"
+                    className="wp-select"
+                    value={sourceDb}
+                    onChange={async (e) => {
+                      const dbName = e.target.value;
+                      setSourceDb(dbName);
+                      setSchemasInput('');
+                      setTablesInput('');
+                      setCatalogSchemas([]);
+                      setCatalogTables([]);
+                      if (dbName) {
+                        try {
+                          const schRes = await migrationApi.browseCatalog({ source_type: sourceType, cloud_target: cloudTarget, database: dbName }, { skipLoader: true });
+                          setCatalogSchemas(schRes.schemas || []);
+                        } catch (err) {
+                          enqueueSnackbar(formatApiError(err, 'Unable to load schemas.'), { variant: 'warning' });
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">Select database...</option>
+                    {catalogDbs.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    id="scope-db"
+                    className="wp-input"
+                    placeholder={catalogLoading ? 'Loading databases...' : 'Select or enter database'}
+                    value={sourceDb}
+                    onChange={(e) => setSourceDb(e.target.value)}
+                  />
+                )}
+              </div>
+              <div>
+                <label className="input-field__label" htmlFor="scope-schemas">Schemas (comma-separated)</label>
+                <input id="scope-schemas" className="wp-input wp-mono" placeholder="APP, PUBLIC" value={schemasInput} onChange={(e) => setSchemasInput(e.target.value)} />
+                {catalogSchemas.length > 0 && (
+                  <div className="wp-filter-pills" style={{ marginTop: 6 }}>
+                    {catalogSchemas.map((s) => {
+                      const active = parsedSchemas.includes(s);
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          className={`wp-filter-pill ${active ? 'is-active' : ''}`}
+                          style={{ height: 24, fontSize: '0.72rem', padding: '0 8px' }}
+                          onClick={async () => {
+                            const next = active ? parsedSchemas.filter((x) => x !== s) : [...parsedSchemas, s];
+                            setSchemasInput(next.join(', '));
+                            if (!active && sourceDb) {
+                              const tblRes = await migrationApi.browseCatalog({ source_type: sourceType, cloud_target: cloudTarget, database: sourceDb, schema: s }, { skipLoader: true });
+                              setCatalogTables((prev) => Array.from(new Set([...prev, ...(tblRes.tables || [])])));
+                            }
+                          }}
+                        >
+                          {s}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div>
+                <label className="input-field__label" htmlFor="scope-tables">Specific tables (optional, leave empty for all tables in schemas)</label>
+                <input id="scope-tables" className="wp-input wp-mono" placeholder="CUSTOMERS, ORDERS" value={tablesInput} onChange={(e) => setTablesInput(e.target.value)} />
+                {catalogTables.length > 0 && (
+                  <div className="wp-filter-pills" style={{ marginTop: 6 }}>
+                    {catalogTables.map((t) => {
+                      const active = parsedTables.includes(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          className={`wp-filter-pill ${active ? 'is-active' : ''}`}
+                          style={{ height: 24, fontSize: '0.72rem', padding: '0 8px' }}
+                          onClick={() => {
+                            const next = active ? parsedTables.filter((x) => x !== t) : [...parsedTables, t];
+                            setTablesInput(next.join(', '));
+                          }}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="wp-card">
+            <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Scope summary</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', rowGap: 8, fontSize: '0.8125rem' }}>
+              <span style={{ color: 'var(--color-text-muted)' }}>Database</span>
+              <strong>{sourceDb || '—'}</strong>
+              <span style={{ color: 'var(--color-text-muted)' }}>Schemas</span>
+              <strong>{parsedSchemas.length > 0 ? parsedSchemas.join(', ') : 'All'}</strong>
+              <span style={{ color: 'var(--color-text-muted)' }}>Tables</span>
+              <strong>{parsedTables.length > 0 ? parsedTables.join(', ') : 'All in selected schemas'}</strong>
+            </div>
+            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--color-border-light)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', marginBottom: 8 }}>
+                <input type="checkbox" checked={migrateSchema} onChange={(e) => setMigrateSchema(e.target.checked)} />
+                Migrate Schema (tables, columns, types)
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem' }}>
+                <input type="checkbox" checked={migrateData} onChange={(e) => setMigrateData(e.target.checked)} />
+                Migrate Data (staged Parquet bulk load)
+              </label>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {subStep === 3 && (
+        <div className="wp-grid-main-aside">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section className="wp-card">
+              <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Migration mode & template</h2>
+              <div className="wp-grid-2" style={{ marginBottom: 14 }}>
+                <button
+                  type="button"
+                  onClick={() => setMigrationType('full')}
+                  style={{
+                    textAlign: 'left',
+                    padding: 14,
+                    borderRadius: 'var(--radius-lg)',
+                    border: migrationType === 'full' ? '1.5px solid var(--color-brand-primary)' : '1px solid var(--color-border-light)',
+                    background: migrationType === 'full' ? '#eff6ff' : '#ffffff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>● Full migration</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
+                    Partitioned bulk extraction + staging + destination bulk load.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMigrationType('incremental')}
+                  aria-pressed={migrationType === 'incremental'}
+                  style={{
+                    textAlign: 'left',
+                    padding: 14,
+                    borderRadius: 'var(--radius-lg)',
+                    border: migrationType === 'incremental' ? '1.5px solid var(--color-brand-primary)' : '1px solid var(--color-border-light)',
+                    background: migrationType === 'incremental' ? '#eff6ff' : '#361b1b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>● Incremental / CDC</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
+                    Watermark / incremental delta synchronization.
+                  </div>
+                </button>
+              </div>
+
+              <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                Databricks datatype mappings and execution plan will be configured in Step 3 (Mappings) and Step 4 (Plan & Waves).
+              </div>
+            </section>
+          </div>
+
+          <section className="wp-card">
+            <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Security & execution policy</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+              <div>• Sensitive credentials must use <span className="wp-mono">env:</span>, <span className="wp-mono">kv:</span>, or <span className="wp-mono">sm:</span> references.</div>
+              <div>• After creating the migration, proceed to <strong>Step 2 (Discovery)</strong> to inspect tables, views, procedures, functions, keys, and dependencies.</div>
+              <div>• Execution only begins after human plan approval in Step 4.</div>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

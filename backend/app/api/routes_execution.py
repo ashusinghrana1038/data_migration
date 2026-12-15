@@ -1,0 +1,201 @@
+"""Steps 5–9: Execution, status, partition manifests, retry, and logs endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, BackgroundTasks, Depends, status
+from sqlalchemy.orm import Session
+
+from backend.app.api.schemas import ActionAcceptedResponse
+from backend.app.core.exceptions import ConflictError, NotFoundError
+from backend.app.db.models import (
+    ExecutionLog,
+    Migration,
+    MigrationStatus,
+    PartitionManifest,
+)
+from backend.app.db.session import get_db, get_session_factory
+from backend.app.engine.execution.orchestrator import MigrationOrchestrator
+
+router = APIRouter(prefix="/migrations/{migration_id}", tags=["Execution"])
+
+
+def _run_in_background(
+    migration_id: str, retry_only: bool, wave_number: int | None = None
+) -> None:
+    factory = get_session_factory()
+    with factory() as db:
+        migration = db.get(Migration, migration_id)
+        if migration is not None:
+            MigrationOrchestrator().execute(migration, db, retry_only=retry_only, wave_number=wave_number)
+
+
+@router.post("/execute", response_model=ActionAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
+def execute_migration(
+    migration_id: str,
+    background_tasks: BackgroundTasks,
+    wave_number: int | None = None,
+    db: Session = Depends(get_db),
+) -> ActionAcceptedResponse:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    if migration.status != MigrationStatus.APPROVED.value and wave_number is None:
+        raise ConflictError(
+            f"Migration must be APPROVED before execution (current status: '{migration.status}')."
+        )
+    background_tasks.add_task(_run_in_background, migration_id, False, wave_number)
+    return ActionAcceptedResponse(
+        migration_id=migration_id,
+        status=MigrationStatus.RUNNING.value,
+        message="Migration execution started.",
+        details={"wave_number": wave_number} if wave_number is not None else {},
+    )
+
+
+@router.get("/status")
+def get_migration_status(migration_id: str, db: Session = Depends(get_db)) -> dict:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    partitions = (
+        db.query(PartitionManifest).filter(PartitionManifest.migration_id == migration_id).all()
+    )
+    summary: dict[str, int] = {}
+    for p in partitions:
+        summary[p.status] = summary.get(p.status, 0) + 1
+    return {
+        "migration_id": migration_id,
+        "status": migration.status,
+        "current_step": migration.current_step,
+        "error_message": migration.error_message,
+        "partition_summary": summary,
+    }
+
+
+@router.get("/partitions")
+def list_partitions(migration_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    parts = (
+        db.query(PartitionManifest)
+        .filter(PartitionManifest.migration_id == migration_id)
+        .order_by(PartitionManifest.table_fqn, PartitionManifest.partition_index)
+        .all()
+    )
+    return [
+        {
+            "id": p.id,
+            "table_fqn": p.table_fqn,
+            "partition_index": p.partition_index,
+            "range_start": p.range_start,
+            "range_end": p.range_end,
+            "staging_uri": p.staging_uri,
+            "row_count": p.row_count,
+            "status": p.status,
+            "retry_count": p.retry_count,
+            "error_message": p.error_message,
+        }
+        for p in parts
+    ]
+
+
+@router.post("/retry", response_model=ActionAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
+def retry_failed_partitions(
+    migration_id: str,
+    background_tasks: BackgroundTasks,
+    wave_number: int | None = None,
+    db: Session = Depends(get_db),
+) -> ActionAcceptedResponse:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    background_tasks.add_task(_run_in_background, migration_id, True, wave_number)
+    return ActionAcceptedResponse(
+        migration_id=migration_id,
+        status=MigrationStatus.RUNNING.value,
+        message="Partition-level retry started.",
+    )
+
+
+@router.post("/cancel")
+def cancel_migration(migration_id: str, db: Session = Depends(get_db)) -> dict:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    if migration.status in {MigrationStatus.COMPLETED.value, MigrationStatus.CANCELLED.value}:
+        raise ConflictError(f"Migration is already '{migration.status}'.")
+    migration.status = MigrationStatus.CANCELLED.value
+    db.commit()
+    return {"migration_id": migration_id, "status": migration.status}
+
+
+@router.get("/logs")
+def get_execution_logs(migration_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    logs = (
+        db.query(ExecutionLog)
+        .filter(ExecutionLog.migration_id == migration_id)
+        .order_by(ExecutionLog.created_at.asc())
+        .all()
+    )
+    return [
+        {
+            "id": entry.id,
+            "step": entry.step,
+            "table_fqn": entry.table_fqn,
+            "level": entry.level,
+            "message": entry.message,
+            "created_at": entry.created_at,
+        }
+        for entry in logs
+    ]
+
+
+@router.post("/cdc/sync")
+def trigger_cdc_sync(migration_id: str, db: Session = Depends(get_db)) -> dict:
+    """Run an incremental/CDC delta sync cycle for all non-excluded tables."""
+    from backend.app.engine.cdc.cdc_service import CdcService
+
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    results = CdcService().sync_migration(migration, db)
+    return {
+        "migration_id": migration_id,
+        "tables_synced": len(results),
+        "rows_upserted": sum(r["rows_upserted"] for r in results),
+        "results": results,
+    }
+
+
+@router.get("/cdc/status")
+def get_cdc_status(migration_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    """Return per-table CDC checkpoints, watermarks, and row counts."""
+    from backend.app.db.models import CdcCheckpoint
+
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    cps = (
+        db.query(CdcCheckpoint)
+        .filter(CdcCheckpoint.migration_id == migration_id)
+        .order_by(CdcCheckpoint.table_fqn.asc())
+        .all()
+    )
+    return [
+        {
+            "id": cp.id,
+            "table_fqn": cp.table_fqn,
+            "provider_type": cp.provider_type,
+            "watermark_column": cp.watermark_column,
+            "last_offset_or_watermark": cp.last_offset_or_watermark,
+            "last_synced_at": cp.last_synced_at,
+            "rows_upserted": cp.rows_upserted,
+            "rows_deleted": cp.rows_deleted,
+            "status": cp.status,
+        }
+        for cp in cps
+    ]
