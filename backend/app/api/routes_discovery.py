@@ -11,7 +11,13 @@ from backend.app.api.schemas import (
     CanonicalObjectOverrideRequest,
 )
 from backend.app.core.exceptions import NotFoundError
-from backend.app.db.models import CanonicalObject, DatatypeTemplate, DiscoverySnapshot, Migration
+from backend.app.db.models import (
+    CanonicalObject,
+    ConnectorConnection,
+    DatatypeTemplate,
+    DiscoverySnapshot,
+    Migration,
+)
 from backend.app.db.session import get_db
 from backend.app.engine.discovery.discovery_service import DiscoveryService
 from backend.app.engine.mapping.compatibility_engine import CompatibilityEngine
@@ -28,15 +34,31 @@ _CATALOG_TTL_SECONDS = 60.0
 
 
 @catalog_router.post("/browse")
-def browse_source_catalog(payload: dict) -> dict:
+def browse_source_catalog(payload: dict, db: Session = Depends(get_db)) -> dict:
     """Browse available databases, schemas, and tables from a source connector."""
     from backend.app.adapters.base import get_cloud_adapters
-    from backend.app.api.routes_migrations import _apply_connection_defaults
+    from backend.app.api.routes_migrations import (
+        _apply_connection_defaults,
+        _merge_saved_connection_config,
+    )
     from backend.app.connectors.registry import get_connector_registry
 
-    source_type = str(payload.get("source_type", "snowflake")).lower()
-    source_config = _apply_connection_defaults(source_type, payload.get("source_config") or {})
-    cloud_target = str(payload.get("cloud_target", "azure"))
+    source_connection_id = payload.get("source_connection_id")
+    if source_connection_id:
+        src_conn = db.get(ConnectorConnection, source_connection_id)
+        if src_conn is None:
+            raise NotFoundError(f"Source connector '{source_connection_id}' not found.")
+        source_type = src_conn.connector_type.lower()
+        source_config = _merge_saved_connection_config(
+            src_conn.config, payload.get("source_config") or {}
+        )
+        cloud_target = str(payload.get("cloud_target") or src_conn.cloud_target or "azure")
+    else:
+        source_type = str(payload.get("source_type", "snowflake")).lower()
+        source_config = _apply_connection_defaults(
+            source_type, payload.get("source_config") or {}
+        )
+        cloud_target = str(payload.get("cloud_target", "azure"))
     database = payload.get("database")
     schema = payload.get("schema")
 

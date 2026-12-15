@@ -12,8 +12,8 @@ from backend.app.api.schemas import (
 )
 from backend.app.config import get_settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
-from backend.app.core.security import redact_config, validate_secret_references
-from backend.app.db.models import Migration, MigrationStatus
+from backend.app.core.security import SENSITIVE_KEYS, redact_config, validate_secret_references
+from backend.app.db.models import ConnectorConnection, Migration, MigrationStatus
 from backend.app.db.session import get_db
 
 router = APIRouter(prefix="/migrations", tags=["Migrations"])
@@ -47,6 +47,20 @@ def _apply_connection_defaults(system_type: str, config: dict) -> dict:
     return merged
 
 
+def _merge_saved_connection_config(
+    saved_config: dict, override_config: dict
+) -> dict:
+    """Merge a saved connector's config with per-migration overrides (ignoring redacted placeholders)."""
+    merged = dict(saved_config or {})
+    for key, val in (override_config or {}).items():
+        if val is None or val == "":
+            continue
+        if key.lower() in SENSITIVE_KEYS and val == "***REDACTED***":
+            continue
+        merged[key] = val
+    return merged
+
+
 def _to_response(m: Migration) -> MigrationResponse:
     return MigrationResponse(
         id=m.id,
@@ -61,6 +75,8 @@ def _to_response(m: Migration) -> MigrationResponse:
         migrate_data=m.migrate_data,
         cloud_target=m.cloud_target,
         template_id=m.template_id,
+        source_connection_id=m.source_connection_id,
+        destination_connection_id=m.destination_connection_id,
         status=m.status,
         current_step=m.current_step,
         error_message=m.error_message,
@@ -71,15 +87,37 @@ def _to_response(m: Migration) -> MigrationResponse:
 
 @router.post("", response_model=MigrationResponse, status_code=status.HTTP_201_CREATED)
 def create_migration(payload: MigrationCreateRequest, db: Session = Depends(get_db)) -> MigrationResponse:
-    src_cfg = _apply_connection_defaults(payload.source_type, payload.source_config)
-    dst_cfg = _apply_connection_defaults(payload.destination_type, payload.destination_config)
-    validate_secret_references(src_cfg)
-    validate_secret_references(dst_cfg)
+    source_type = payload.source_type.lower()
+    destination_type = payload.destination_type.lower()
+
+    if payload.source_connection_id:
+        src_conn = db.get(ConnectorConnection, payload.source_connection_id)
+        if src_conn is None:
+            raise NotFoundError(f"Source connector '{payload.source_connection_id}' not found.")
+        source_type = src_conn.connector_type.lower()
+        src_cfg = _merge_saved_connection_config(src_conn.config, payload.source_config)
+        validate_secret_references(src_cfg, allow_encrypted=True)
+    else:
+        src_cfg = _apply_connection_defaults(source_type, payload.source_config)
+        validate_secret_references(src_cfg)
+
+    if payload.destination_connection_id:
+        dst_conn = db.get(ConnectorConnection, payload.destination_connection_id)
+        if dst_conn is None:
+            raise NotFoundError(
+                f"Destination connector '{payload.destination_connection_id}' not found."
+            )
+        destination_type = dst_conn.connector_type.lower()
+        dst_cfg = _merge_saved_connection_config(dst_conn.config, payload.destination_config)
+        validate_secret_references(dst_cfg, allow_encrypted=True)
+    else:
+        dst_cfg = _apply_connection_defaults(destination_type, payload.destination_config)
+        validate_secret_references(dst_cfg)
 
     migration = Migration(
         name=payload.name,
-        source_type=payload.source_type.lower(),
-        destination_type=payload.destination_type.lower(),
+        source_type=source_type,
+        destination_type=destination_type,
         source_config=src_cfg,
         destination_config=dst_cfg,
         scope=payload.scope,
@@ -88,6 +126,8 @@ def create_migration(payload: MigrationCreateRequest, db: Session = Depends(get_
         migrate_data=payload.migrate_data,
         cloud_target=payload.cloud_target,
         template_id=payload.template_id,
+        source_connection_id=payload.source_connection_id,
+        destination_connection_id=payload.destination_connection_id,
         status=MigrationStatus.CREATED.value,
         current_step=1,
     )
@@ -128,10 +168,35 @@ def update_migration(
         raise ConflictError(f"Cannot modify migration in '{migration.status}' status.")
 
     updates = payload.model_dump(exclude_unset=True)
-    if "source_config" in updates and updates["source_config"] is not None:
-        validate_secret_references(updates["source_config"])
-    if "destination_config" in updates and updates["destination_config"] is not None:
-        validate_secret_references(updates["destination_config"])
+    if updates.get("source_connection_id"):
+        src_conn = db.get(ConnectorConnection, updates["source_connection_id"])
+        if src_conn is None:
+            raise NotFoundError(f"Source connector '{updates['source_connection_id']}' not found.")
+        migration.source_type = src_conn.connector_type.lower()
+        updates["source_config"] = _merge_saved_connection_config(
+            src_conn.config, updates.get("source_config") or {}
+        )
+    elif "source_config" in updates and updates["source_config"] is not None:
+        updates["source_config"] = _merge_saved_connection_config(
+            migration.source_config, updates["source_config"]
+        )
+        validate_secret_references(updates["source_config"], allow_encrypted=True)
+
+    if updates.get("destination_connection_id"):
+        dst_conn = db.get(ConnectorConnection, updates["destination_connection_id"])
+        if dst_conn is None:
+            raise NotFoundError(
+                f"Destination connector '{updates['destination_connection_id']}' not found."
+            )
+        migration.destination_type = dst_conn.connector_type.lower()
+        updates["destination_config"] = _merge_saved_connection_config(
+            dst_conn.config, updates.get("destination_config") or {}
+        )
+    elif "destination_config" in updates and updates["destination_config"] is not None:
+        updates["destination_config"] = _merge_saved_connection_config(
+            migration.destination_config, updates["destination_config"]
+        )
+        validate_secret_references(updates["destination_config"], allow_encrypted=True)
 
     for field, value in updates.items():
         setattr(migration, field, value)

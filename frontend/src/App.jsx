@@ -26,11 +26,8 @@ import {
 } from './pages/MigrationWorkspace/MigrationTailPages';
 import { PlanApprovalPage } from './pages/MigrationWorkspace/PlanApprovalPage';
 import { QuarantinePage } from './pages/MigrationWorkspace/QuarantinePage';
-import {
-  ConnectionsPage,
-  ConnectorsPathwaysPage,
-  PlatformHealthPage,
-} from './pages/PlatformPages/PlatformPages';
+import { ConnectorsPage } from './pages/PlatformPages/ConnectorsPage';
+import { PlatformHealthPage } from './pages/PlatformPages/PlatformPages';
 import { RulesLibraryPage } from './pages/PlatformPages/RulesLibraryPage';
 import { authService } from './services/authService';
 import { formatApiError, migrationApi } from './services/migrationApi';
@@ -52,6 +49,7 @@ function App() {
   const [route, setRoute] = useState('dashboard');
   const [routeParams, setRouteParams] = useState({});
   const [migrations, setMigrations] = useState([]);
+  const [connectors, setConnectors] = useState([]);
   const [activeMigrationId, setActiveMigrationId] = useState(null);
   const [backendConnected, setBackendConnected] = useState(false);
   const [healthInfo, setHealthInfo] = useState(null);
@@ -155,8 +153,9 @@ function App() {
           migrationApi.getHealth({ skipLoader: true }),
           migrationApi.getPathways({ skipLoader: silent }),
           migrationApi.listMigrations({ skipLoader: silent }),
+          migrationApi.listConnectors({}, { skipLoader: true }),
       ]);
-      const [healthResult, pathwaysResult, listResult] = results;
+      const [healthResult, pathwaysResult, listResult, connectorsResult] = results;
 
       if (healthResult.status === 'fulfilled') {
         setBackendConnected(healthResult.value?.status === 'ok');
@@ -179,6 +178,10 @@ function App() {
           if (prev && mapped.some((m) => m.id === prev)) return prev;
           return mapped[0]?.id || null;
         });
+      }
+
+      if (connectorsResult.status === 'fulfilled' && Array.isArray(connectorsResult.value)) {
+        setConnectors(connectorsResult.value);
       }
 
       const failedResult = results.find((result) => result.status === 'rejected');
@@ -313,10 +316,8 @@ function App() {
         return [{ label: 'Migrations', route: 'migrations' }, { label: idLabel, route: 'overview' }, { label: 'Report' }];
       case 'rules':
         return [{ label: 'Platform' }, { label: 'Rules library' }];
-      case 'connections':
-        return [{ label: 'Platform' }, { label: 'Connections' }];
       case 'connectors':
-        return [{ label: 'Platform' }, { label: 'Connectors & pathways' }];
+        return [{ label: 'Platform' }, { label: 'Connectors' }];
       case 'health':
         return [{ label: 'Platform' }, { label: 'Platform health' }];
       default:
@@ -399,6 +400,7 @@ function App() {
         <ConfigureWizardPage
           migration={routeParams.mode === 'new' ? null : activeMigration}
           pathwaysInfo={pathwaysInfo}
+          connectors={connectors}
           onNavigate={handleNavigate}
           onMigrationCreated={handleMigrationCreated}
           onMigrationUpdated={handleMigrationUpdated}
@@ -479,8 +481,9 @@ function App() {
       )}
 
       {route === 'rules' && <RulesLibraryPage pathwaysInfo={pathwaysInfo} />}
-      {route === 'connections' && <ConnectionsPage activeMigration={activeMigration} />}
-      {route === 'connectors' && <ConnectorsPathwaysPage pathwaysInfo={pathwaysInfo} />}
+      {route === 'connectors' && (
+        <ConnectorsPage connectors={connectors} onConnectorsChange={setConnectors} />
+      )}
       {route === 'health' && (
         <PlatformHealthPage health={healthInfo} onRefresh={refreshPlatformHealth} />
       )}

@@ -79,6 +79,46 @@ export const migrationApi = {
     return res.data;
   },
 
+  // 1b. Connectors (saved named connections & backend .env secrets)
+  async listConnectors(params = {}, options = {}) {
+    const res = await migratorHttp.get('/connectors', {
+      params,
+      skipLoader: options.skipLoader,
+    });
+    return res.data;
+  },
+
+  async getEnvSecrets(options = {}) {
+    const res = await migratorHttp.get('/connectors/env-secrets', {
+      skipLoader: options.skipLoader ?? true,
+    });
+    return res.data;
+  },
+
+  async syncEnvConnectors() {
+    const res = await migratorHttp.post('/connectors/sync-env');
+    return res.data;
+  },
+
+  async createConnector(payload) {
+    const res = await migratorHttp.post('/connectors', payload);
+    return res.data;
+  },
+
+  async updateConnector(connectorId, payload) {
+    const res = await migratorHttp.patch(`/connectors/${connectorId}`, payload);
+    return res.data;
+  },
+
+  async deleteConnector(connectorId) {
+    await migratorHttp.delete(`/connectors/${connectorId}`);
+  },
+
+  async testConnector(connectorId) {
+    const res = await migratorHttp.post(`/connectors/${connectorId}/test`);
+    return res.data;
+  },
+
   async listTemplates(params = {}, options = {}) {
     const res = await migratorHttp.get('/templates', {
       params,
