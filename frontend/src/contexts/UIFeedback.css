@@ -130,6 +130,17 @@
   animation: wp-spin 0.75s linear infinite;
 }
 
+.wp-inline-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #e2e8f0;
+  border-top-color: var(--color-brand-primary);
+  animation: wp-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
 @keyframes wp-spin {
   to {
     transform: rotate(360deg);

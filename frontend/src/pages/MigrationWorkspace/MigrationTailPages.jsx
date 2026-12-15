@@ -18,7 +18,7 @@ export function MetadataMigrationPage({ migration, onNavigate }) {
           setCodeObjects(list.filter((c) => !['schema', 'table'].includes(c.object_type)));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -146,7 +146,7 @@ export function ValidationPage({ migration, onNavigate, onRefresh }) {
           </div>
           <h1 className="wp-page-title">Validation & reconciliation</h1>
           <p className="wp-page-subtitle">
-            Deterministic source-vs-target checks (`row_count`, `schema`, `null_count`, `aggregate`).
+            Deterministic source-vs-target checks.
           </p>
         </div>
         <div className="wp-header-actions">

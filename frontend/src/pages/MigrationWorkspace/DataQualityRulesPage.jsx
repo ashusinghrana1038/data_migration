@@ -259,7 +259,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
             style={{ padding: '16px 20px 12px', marginBottom: 0, flexWrap: 'wrap', gap: 10 }}
           >
             <div>
-              <h2 className="wp-card-title">Configured rules ({filteredRules.length})</h2>
+              <h2 className="wp-card-title">Data Quality Rules ({filteredRules.length})</h2>
               <p className="wp-card-subtitle">Evaluated automatically during PySpark data transfer</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -296,7 +296,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
                   <th>Dimension</th>
                   <th>Rule</th>
                   <th>Severity</th>
-                  <th>Enabled</th>
+                  
                   <th />
                 </tr>
               </thead>
@@ -333,9 +333,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
                           {rule.severity || (rule.action === 'QUARANTINE' ? 'Error' : 'Warning')}
                         </StatusPill>
                       </td>
-                      <td style={{ fontSize: '0.78rem', fontWeight: 600 }}>
-                        {rule.enabled ? 'yes' : 'no'}
-                      </td>
+                      
                       <td style={{ textAlign: 'right' }}>
                         <button
                           type="button"
