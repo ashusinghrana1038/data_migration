@@ -357,7 +357,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 3 OF 11 · TABLE & COLUMN MAPPINGS</span>
+            <span>STEP 3 OF 9 · MAPPINGS</span>
           </div>
           <h1 className="wp-page-title">Mappings</h1>
           <p className="wp-page-subtitle">

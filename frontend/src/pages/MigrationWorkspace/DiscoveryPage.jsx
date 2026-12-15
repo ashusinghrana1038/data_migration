@@ -156,7 +156,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 2 OF 11 · CONNECTION AND DISCOVERY</span>
+            <span>STEP 2 OF 9 · DISCOVERY</span>
           </div>
           <h1 className="wp-page-title">{tab === 'run' ? 'Discovery' : 'Catalog explorer'}</h1>
           <p className="wp-page-subtitle">

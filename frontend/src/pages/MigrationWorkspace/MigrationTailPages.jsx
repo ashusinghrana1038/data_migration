@@ -37,7 +37,7 @@ export function MetadataMigrationPage({ migration, onNavigate }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 9 OF 11 · {migration.shortId} · METADATA MIGRATION</span>
+            <span>STEP 9 OF 9 · {migration.shortId} · METADATA MIGRATION</span>
             <StatusPill variant="neutral">DETERMINISTIC ONLY</StatusPill>
           </div>
           <h1 className="wp-page-title">Deferred metadata (views, procedures, functions & constraints)</h1>
@@ -142,9 +142,9 @@ export function ValidationPage({ migration, onNavigate, onRefresh }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 8 · {migration.shortId} · DATA VALIDATION AND RECONCILIATION</span>
+            <span>STEP 8 OF 9 · DATA VALIDATION</span>
           </div>
-          <h1 className="wp-page-title">Validation & reconciliation</h1>
+          <h1 className="wp-page-title">Validation</h1>
           <p className="wp-page-subtitle">
             Deterministic source-vs-target checks.
           </p>
@@ -252,7 +252,7 @@ export function ReportPage({ migration }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 9 · MIGRATION COMPLETION AND REPORTING</span>
+            <span>STEP 9 OF 9 · MIGRATION COMPLETION AND REPORTING</span>
           </div>
           <h1 className="wp-page-title">Migration completion report</h1>
           <p className="wp-page-subtitle">
