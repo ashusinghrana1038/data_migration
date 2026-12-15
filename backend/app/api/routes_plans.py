@@ -39,7 +39,7 @@ def generate_plan(migration_id: str, db: Session = Depends(get_db)) -> ActionAcc
 
 
 @router.get("/plan")
-def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict:
+def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict | None:
     plan = (
         db.query(MigrationPlan)
         .filter(MigrationPlan.migration_id == migration_id)
@@ -47,7 +47,7 @@ def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict:
         .first()
     )
     if plan is None:
-        raise NotFoundError(f"No plan found for migration '{migration_id}'.")
+        return None
 
     from backend.app.db.models import CanonicalObject
 

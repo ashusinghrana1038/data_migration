@@ -12,6 +12,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
   const [logs, setLogs] = useState([]);
   const [waves, setWaves] = useState([]);
   const [compatObjects, setCompatObjects] = useState([]);
+  const [quarantineRecords, setQuarantineRecords] = useState([]);
   const [cdcCheckpoints, setCdcCheckpoints] = useState([]);
   const [cdcSyncing, setCdcSyncing] = useState(false);
   const [boardSearch, setBoardSearch] = useState('');
@@ -25,13 +26,14 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
   const fetchSnapshot = useCallback(async () => {
     if (!migrationId) return;
     try {
-      const [st, parts, lgs, cdc, wvs, compat] = await Promise.all([
+      const [st, parts, lgs, cdc, wvs, compat, qRecs] = await Promise.all([
         migrationApi.getMigrationStatus(migrationId),
         migrationApi.listPartitions(migrationId, { skipLoader: true }).catch(() => []),
         migrationApi.getExecutionLogs(migrationId, { skipLoader: true }).catch(() => []),
         migrationApi.getCdcStatus(migrationId, { skipLoader: true }).catch(() => []),
         migrationApi.listWaves(migrationId, { skipLoader: true }).catch(() => []),
         migrationApi.getCompatibility(migrationId, { skipLoader: true }).catch(() => []),
+        migrationApi.listQuarantineRecords(migrationId, { skipLoader: true }).catch(() => []),
       ]);
       setStatusData(st);
       setPartitions(Array.isArray(parts) ? parts : []);
@@ -39,6 +41,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       setCdcCheckpoints(Array.isArray(cdc) ? cdc : []);
       setWaves(Array.isArray(wvs) ? wvs : []);
       setCompatObjects(Array.isArray(compat) ? compat : []);
+      setQuarantineRecords(Array.isArray(qRecs) ? qRecs : []);
     } catch {
       // ignore polling errors
     }
@@ -147,6 +150,16 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       if (onRefresh) await onRefresh();
     } catch (err) {
       enqueueSnackbar(formatApiError(err, 'Failed to cancel migration.'), { variant: 'error' });
+    }
+  };
+
+  const handlePromoteQuarantine = async (recordId, status) => {
+    try {
+      const updated = await migrationApi.promoteQuarantineRecord(migration.id, recordId, status);
+      setQuarantineRecords((prev) => prev.map((q) => (q.id === recordId ? { ...q, status: updated.status } : q)));
+      enqueueSnackbar(`Quarantine batch marked ${updated.status}.`, { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to update quarantine record.'), { variant: 'error' });
     }
   };
 
@@ -744,6 +757,62 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
             </div>
           </section>
         </div>
+      )}
+
+      {tab === 'quarantine' && (
+        <section className="wp-card wp-card--flush">
+          <div className="wp-card-header" style={{ padding: '16px 20px 10px', marginBottom: 0 }}>
+            <div>
+              <h2 className="wp-card-title">Quarantine zone ({quarantineRecords.length})</h2>
+              <p className="wp-card-subtitle">Rows that failed Data Quality rules during PySpark staging</p>
+            </div>
+          </div>
+          <div className="wp-table-wrap">
+            <table className="wp-table">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Rows read</th>
+                  <th>Good rows</th>
+                  <th>Bad rows</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {quarantineRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--color-text-muted)' }}>
+                      No quarantined rows recorded for this migration.
+                    </td>
+                  </tr>
+                ) : (
+                  quarantineRecords.map((q) => (
+                    <tr key={q.id}>
+                      <td className="wp-mono" style={{ fontWeight: 600 }}>{q.table_fqn}</td>
+                      <td>{q.rows_read}</td>
+                      <td style={{ color: 'var(--color-success)', fontWeight: 600 }}>{q.good_rows}</td>
+                      <td style={{ color: q.bad_rows > 0 ? 'var(--color-error)' : 'inherit', fontWeight: 600 }}>{q.bad_rows}</td>
+                      <td><StatusPill variant={q.status === 'PROMOTED' ? 'success' : q.status === 'DISCARDED' ? 'neutral' : 'warning'} dot>{q.status}</StatusPill></td>
+                      <td style={{ display: 'flex', gap: 6 }}>
+                        {q.status === 'HELD' && (
+                          <>
+                            <button type="button" className="wp-btn wp-btn--primary wp-btn--sm" onClick={() => handlePromoteQuarantine(q.id, 'PROMOTED')}>
+                              Promote
+                            </button>
+                            <button type="button" className="wp-btn wp-btn--secondary wp-btn--sm" onClick={() => handlePromoteQuarantine(q.id, 'DISCARDED')}>
+                              Discard
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {tab === 'cdc' && (migration?.migration_type || migration?.type || '').toLowerCase() === 'incremental' && (
