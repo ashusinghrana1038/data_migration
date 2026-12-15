@@ -99,7 +99,7 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>QUARANTINE ZONE · DATA QUALITY REVIEW</span>
+            <span>STEP 7 OF 9 · QUARANTINE</span>
           </div>
           <h1 className="wp-page-title">Quarantine</h1>
           <p className="wp-page-subtitle">

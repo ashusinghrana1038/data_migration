@@ -10,11 +10,6 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
   const [waves, setWaves] = useState([]);
   const [mappingsCount, setMappingsCount] = useState(null);
   const [stepsView, setStepsView] = useState('table');
-  const [autoExecute, setAutoExecute] = useState(true);
-  const [checks, setChecks] = useState({
-    compat: true,
-    impact: true,
-  });
   const { enqueueSnackbar } = useUI();
 
   const migrationId = migration?.id;
@@ -84,7 +79,7 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
       const approver = session?.displayName || session?.username || 'admin';
       const res = await migrationApi.approvePlan(migration.id, {
         approved_by: approver,
-        auto_execute: autoExecute,
+        auto_execute: true,
       });
       enqueueSnackbar(
         res.execution_started
@@ -124,14 +119,13 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
   const planLocked = Boolean(plan?.is_approved);
   const risks = Array.isArray(plan?.risks) ? plan.risks : [];
   const blockersCount = plan?.blockers_count ?? risks.filter((r) => r.level === 'BLOCKER').length;
-  const allChecked = checks.compat && checks.impact;
 
   return (
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 4 OF 11 · PLAN GENERATION AND APPROVAL</span>
+            <span>STEP 5 OF 9 · PLAN & WAVES</span>
           </div>
           <h1 className="wp-page-title">
             Migration plan {plan ? `v${plan.version}` : ''}
@@ -219,9 +213,31 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
               <div className="wp-kpi-value">{waves.length}</div>
               <div className="wp-kpi-sub">{steps.length} execution steps</div>
             </div>
+            <div
+              className="wp-kpi-card"
+              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div className="wp-kpi-label" style={{ marginBottom: 0 }}>Approval</div>
+                <StatusPill variant={planLocked ? 'success' : 'neutral'}>
+                  {planLocked ? 'Approved' : 'Human-in-the-loop'}
+                </StatusPill>
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
+                Locks on approval. Workers execute deterministically from the locked plan.
+              </div>
+              <button
+                type="button"
+                className="wp-btn wp-btn--primary wp-btn--sm"
+                style={{ width: '100%' }}
+                disabled={planLocked}
+                onClick={handleApproveAndLock}
+              >
+                Approve & Execute
+              </button>
+            </div>
           </div>
 
-          <div className="wp-grid-main-aside">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {blockersCount > 0 && (
               <div className="wp-banner wp-banner--error" style={{ fontSize: '0.82rem' }}>
@@ -484,57 +500,6 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
               )}
             </section>
           </div>
-
-          <section className="wp-card">
-            <div className="wp-card-header">
-              <h2 className="wp-card-title">Approval</h2>
-              <StatusPill variant="neutral">Human-in-the-loop</StatusPill>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.8125rem', marginBottom: 14 }}>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={checks.compat}
-                  disabled={planLocked}
-                  onChange={(e) => setChecks((c) => ({ ...c, compat: e.target.checked }))}
-                />
-                <span>Compatibility findings & object mappings (tables, views, procedures, functions) reviewed.</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={checks.impact}
-                  disabled={planLocked}
-                  onChange={(e) => setChecks((c) => ({ ...c, impact: e.target.checked }))}
-                />
-                <span>I accept the estimated resource impact on source and destination.</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={autoExecute}
-                  disabled={planLocked}
-                  onChange={(e) => setAutoExecute(e.target.checked)}
-                />
-                <span>Start execution immediately upon approval (<code>auto_execute: true</code>).</span>
-              </label>
-            </div>
-
-            <div className="wp-banner wp-banner--warning" style={{ fontSize: '0.78rem', marginBottom: 12 }}>
-              Locks on approval. Workers execute deterministically from the locked plan.
-            </div>
-
-            <button
-              type="button"
-              className="wp-btn wp-btn--primary"
-              style={{ width: '100%' }}
-              disabled={planLocked || !allChecked}
-              onClick={handleApproveAndLock}
-            >
-              {planLocked ? 'Plan approved & locked' : autoExecute ? 'Approve & execute' : 'Approve & lock plan'}
-            </button>
-          </section>
-        </div>
         </div>
       )}
 

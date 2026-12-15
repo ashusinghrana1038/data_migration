@@ -441,7 +441,7 @@ export function ConfigureWizardPage({
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            STEP 1 OF 11 · {isEditing ? `EDIT ${migration.shortId}` : 'NEW MIGRATION CONFIGURATION'}
+            STEP 1 OF 9 · {'NEW MIGRATION CONFIGURATION'}
           </div>
           <h1 className="wp-page-title">
             {subStep === 1

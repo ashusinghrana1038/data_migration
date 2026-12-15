@@ -206,7 +206,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>OPTIONAL STEP · AFTER MAPPINGS · BEFORE PLAN & EXECUTION</span>
+            <span>STEP 4 OF 9 · AFTER MAPPINGS · BEFORE PLAN & EXECUTION</span>
           </div>
           <h1 className="wp-page-title">Data Quality Rules</h1>
           <p className="wp-page-subtitle">
