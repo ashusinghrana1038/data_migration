@@ -322,7 +322,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
               className={`wp-filter-pill ${objectSubTab === 'other' ? 'is-active' : ''}`}
               onClick={() => setObjectSubTab('other')}
             >
-              Views, Procedures, Functions, Keys & Objects ({allNonTableObjects.length})
+              Objects ({allNonTableObjects.length})
             </button>
           </div>
 
@@ -368,7 +368,8 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
                             {label}
                           </span>
                           <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', flexShrink: 0 }}>
-                            {t.row_count ?? '—'}
+                            {t.row_count != null ? `${t.row_count} rows` : '—'}
+                            {t.bytes != null ? ` · ${t.bytes >= 1048576 ? `${(t.bytes / 1048576).toFixed(1)} MB` : t.bytes >= 1024 ? `${(t.bytes / 1024).toFixed(1)} KB` : `${t.bytes} B`}` : ''}
                           </span>
                         </button>
                       );
@@ -385,6 +386,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
                         <h2 className="wp-card-title wp-mono">{getTableKey(selectedTable)}</h2>
                         <p className="wp-card-subtitle">
                           {selectedTable.row_count ?? 0} rows · {(selectedTable.columns || []).length} columns
+                          {selectedTable.bytes != null ? ` · ${selectedTable.bytes >= 1048576 ? `${(selectedTable.bytes / 1048576).toFixed(1)} MB` : selectedTable.bytes >= 1024 ? `${(selectedTable.bytes / 1024).toFixed(1)} KB` : `${selectedTable.bytes} B`}` : ''}
                         </p>
                       </div>
                     </div>
@@ -427,7 +429,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
           ) : (
             <section className="wp-card wp-card--flush">
               <div className="wp-card-header" style={{ padding: '14px 20px', marginBottom: 0, flexWrap: 'wrap', gap: 10 }}>
-                <h2 className="wp-card-title">Views, Procedures, Functions, Keys & Objects</h2>
+                <h2 className="wp-card-title">Objects</h2>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <select
                     className="wp-select"
