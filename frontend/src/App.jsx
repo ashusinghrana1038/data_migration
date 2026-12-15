@@ -1,5 +1,5 @@
 import { jwtDecode } from 'jwt-decode';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AWS_CONFIG_TYPE,
   CLOUD_LLM_ID,
@@ -33,8 +33,13 @@ import { authService } from './services/authService';
 import { formatApiError, migrationApi } from './services/migrationApi';
 import { ErrorBoundary } from './shared/components/ErrorBoundary';
 import { mapBackendMigrationToUi } from './utils/migrationMapper';
+import { buildPathForRoute, parseLocation } from './utils/router';
 
 function App() {
+  const initialLocation = useMemo(
+    () => parseLocation(window.location.pathname, window.location.search),
+    [],
+  );
   const [session, setSession] = useState(() => authService.getSession());
   const [ssoFeedback, setSsoFeedback] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -46,11 +51,12 @@ function App() {
     const params = new URLSearchParams(window.location.search);
     return Boolean(params.get('code'));
   });
-  const [route, setRoute] = useState('dashboard');
-  const [routeParams, setRouteParams] = useState({});
+  const [route, setRoute] = useState(initialLocation.route);
+  const [routeParams, setRouteParams] = useState(initialLocation.routeParams);
   const [migrations, setMigrations] = useState([]);
   const [connectors, setConnectors] = useState([]);
-  const [activeMigrationId, setActiveMigrationId] = useState(null);
+  const [activeMigrationId, setActiveMigrationId] = useState(initialLocation.migrationId);
+  const activeMigrationIdRef = useRef(initialLocation.migrationId);
   const [backendConnected, setBackendConnected] = useState(false);
   const [healthInfo, setHealthInfo] = useState(null);
   const [pathwaysInfo, setPathwaysInfo] = useState({
@@ -111,7 +117,9 @@ function App() {
         setLLMId(CLOUD_LLM_ID);
         setLLMName(CLOUD_LLM_NAME);
 
-        window.history.replaceState({}, document.title, '/');
+        window.history.replaceState({}, document.title, '/dashboard');
+        setRoute('dashboard');
+        setRouteParams({});
         setSession(result.session);
         enqueueSnackbar('Successfully logged in!', { variant: 'success' });
       } catch (err) {
@@ -175,8 +183,11 @@ function App() {
           : [];
         setMigrations(mapped);
         setActiveMigrationId((prev) => {
-          if (prev && mapped.some((m) => m.id === prev)) return prev;
-          return mapped[0]?.id || null;
+          const preferred = activeMigrationIdRef.current || prev;
+          if (preferred && mapped.some((m) => m.id === preferred)) return preferred;
+          const nextId = mapped[0]?.id || null;
+          activeMigrationIdRef.current = nextId;
+          return nextId;
         });
       }
 
@@ -218,10 +229,41 @@ function App() {
     return () => clearTimeout(id);
   }, [session, refreshBackendData]);
 
+  // Sync browser URL on initial load (after OAuth params are clear) and on Back/Forward navigation
+  useEffect(() => {
+    if (!session || isProcessingCognito) return undefined;
+    const parsed = parseLocation(window.location.pathname, window.location.search);
+    if (!parsed.isCanonical) {
+      const canonical = buildPathForRoute(
+        parsed.route,
+        parsed.routeParams,
+        parsed.migrationId || activeMigrationIdRef.current,
+      );
+      window.history.replaceState(null, '', canonical);
+    }
+
+    const handlePopState = () => {
+      const next = parseLocation(window.location.pathname, window.location.search);
+      if (next.migrationId) {
+        activeMigrationIdRef.current = next.migrationId;
+        setActiveMigrationId(next.migrationId);
+      }
+      setRoute(next.route);
+      setRouteParams(next.routeParams);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [session, isProcessingCognito]);
+
   const activeMigration = useMemo(
     () => migrations.find((m) => m.id === activeMigrationId) || migrations[0] || null,
     [migrations, activeMigrationId],
   );
+
+  useEffect(() => {
+    activeMigrationIdRef.current = activeMigration?.id || activeMigrationId || null;
+  }, [activeMigration?.id, activeMigrationId]);
 
   // Migrations currently awaiting approval (status === 'PLANNING')
   const pendingApprovalsCount = useMemo(
@@ -229,18 +271,30 @@ function App() {
     [migrations],
   );
 
-  const handleNavigate = (nextRoute, params = {}) => {
+  const handleSelectMigration = useCallback((nextId) => {
+    activeMigrationIdRef.current = nextId;
+    setActiveMigrationId(nextId);
+  }, []);
+
+  const handleNavigate = useCallback((nextRoute, params = {}) => {
+    const targetMigrationId = params.migrationId || activeMigrationIdRef.current;
+    const nextPath = buildPathForRoute(nextRoute, params, targetMigrationId);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
     setRoute(nextRoute);
     setRouteParams(params);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
 
-  const handleStartNewMigration = () => {
+  const handleStartNewMigration = useCallback(() => {
     handleNavigate('configure', { mode: 'new' });
-  };
+  }, [handleNavigate]);
 
   const handleMigrationCreated = (createdBackendMigration) => {
     const mapped = mapBackendMigrationToUi(createdBackendMigration);
+    activeMigrationIdRef.current = mapped.id;
     setMigrations((prev) => [mapped, ...prev.filter((m) => m.id !== mapped.id)]);
     setActiveMigrationId(mapped.id);
     setBackendConnected(true);
@@ -261,7 +315,9 @@ function App() {
       setMigrations((prev) => {
         const next = prev.filter((m) => m.id !== migrationId);
         if (activeMigrationId === migrationId) {
-          setActiveMigrationId(next[0]?.id || null);
+          const nextId = next[0]?.id || null;
+          activeMigrationIdRef.current = nextId;
+          setActiveMigrationId(nextId);
         }
         return next;
       });
@@ -276,8 +332,11 @@ function App() {
     setSession(null);
     setSsoFeedback(null);
     setMigrations([]);
+    activeMigrationIdRef.current = null;
     setActiveMigrationId(null);
     setRoute('dashboard');
+    setRouteParams({});
+    window.history.replaceState(null, '', '/');
     enqueueSnackbar('Signed out successfully.', { variant: 'info' });
   };
 
@@ -345,7 +404,7 @@ function App() {
       onNavigate={handleNavigate}
       migrations={migrations}
       activeMigration={activeMigration}
-      onSelectMigration={setActiveMigrationId}
+      onSelectMigration={handleSelectMigration}
       pendingApprovalsCount={pendingApprovalsCount}
       breadcrumbs={breadcrumbs}
       session={session}
@@ -361,7 +420,7 @@ function App() {
           backendConnected={backendConnected}
           healthInfo={healthInfo}
           onNavigate={handleNavigate}
-          onSelectMigration={setActiveMigrationId}
+          onSelectMigration={handleSelectMigration}
           onStartNewMigration={handleStartNewMigration}
           onRefresh={() => refreshBackendData({ silent: false })}
         />
@@ -370,7 +429,7 @@ function App() {
       {route === 'migrations' && (
         <MigrationsPage
           migrations={migrations}
-          onSelectMigration={setActiveMigrationId}
+          onSelectMigration={handleSelectMigration}
           onNavigate={handleNavigate}
           onStartNewMigration={handleStartNewMigration}
           onDeleteMigration={handleDeleteMigration}
@@ -382,7 +441,7 @@ function App() {
           migrations={migrations}
           session={session}
           onRefresh={() => refreshBackendData({ silent: true })}
-          onSelectMigration={setActiveMigrationId}
+          onSelectMigration={handleSelectMigration}
           onNavigate={handleNavigate}
         />
       )}
@@ -398,6 +457,7 @@ function App() {
 
       {route === 'configure' && (
         <ConfigureWizardPage
+          key={routeParams.mode === 'new' ? 'new' : (activeMigration?.id || 'none')}
           migration={routeParams.mode === 'new' ? null : activeMigration}
           pathwaysInfo={pathwaysInfo}
           connectors={connectors}

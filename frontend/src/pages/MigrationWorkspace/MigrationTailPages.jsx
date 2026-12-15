@@ -142,7 +142,7 @@ export function ValidationPage({ migration, onNavigate, onRefresh }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 10 OF 11 · {migration.shortId} · DATA VALIDATION AND RECONCILIATION</span>
+            <span>STEP 8 · {migration.shortId} · DATA VALIDATION AND RECONCILIATION</span>
           </div>
           <h1 className="wp-page-title">Validation & reconciliation</h1>
           <p className="wp-page-subtitle">
@@ -252,7 +252,7 @@ export function ReportPage({ migration }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 11 OF 11 · MIGRATION COMPLETION AND REPORTING</span>
+            <span>STEP 9 · MIGRATION COMPLETION AND REPORTING</span>
           </div>
           <h1 className="wp-page-title">Migration completion report</h1>
           <p className="wp-page-subtitle">
