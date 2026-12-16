@@ -268,32 +268,75 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
 
       {tab === 'monitor' && (
         <>
-          <div className="wp-grid-4">
-            <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Loaded partitions</div>
-              <div className="wp-kpi-value">{summary.LOADED || 0}</div>
-              <div className="wp-kpi-sub">
-                of {partitions.length} partitions · {totalRowsLoaded.toLocaleString()} rows
+          {(() => {
+            const kpis = statusData?.execution_kpis || {};
+            const totalPlanned = kpis.total_planned_tables ?? waves.reduce((s, w) => s + (w.tables || []).length, 0);
+            const tablesMigrated = kpis.tables_migrated ?? 0;
+            const tablesRunning = kpis.tables_running ?? 0;
+            const tablesPending = kpis.tables_pending ?? Math.max(0, totalPlanned - tablesMigrated - tablesRunning);
+            const tablesFailed = kpis.tables_failed ?? 0;
+            const rowsMigrated = kpis.rows_migrated ?? totalRowsLoaded;
+            const bytesMigrated = kpis.bytes_migrated ?? 0;
+            const totalPlannedBytes = kpis.total_planned_bytes ?? 0;
+            const formatBytes = (b) => {
+              const n = Number(b) || 0;
+              if (n >= 1073741824) return `${(n / 1073741824).toFixed(1)} GB`;
+              if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+              if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+              return `${n} B`;
+            };
+            const totalWaves = kpis.total_waves ?? waves.length;
+            const wavesCompleted = kpis.waves_completed ?? 0;
+            const wavesRunning = kpis.waves_running ?? 0;
+            const wavesPending = kpis.waves_pending ?? Math.max(0, totalWaves - wavesCompleted - wavesRunning);
+            const blockedObjects = kpis.blocked_objects ?? 0;
+            const totalIssues = tablesFailed + blockedObjects;
+
+            return (
+              <div className="wp-grid-4">
+                <div className="wp-kpi-card" style={{ borderTop: '3px solid #2563eb' }}>
+                  <div className="wp-kpi-label">Tables migrated</div>
+                  <div className="wp-kpi-value">
+                    {tablesMigrated} <span style={{ fontSize: '0.95rem', fontWeight: 500, color: 'var(--color-text-muted)' }}>/ {totalPlanned}</span>
+                  </div>
+                  <div className="wp-kpi-sub">
+                    {tablesRunning} running · {tablesPending} pending
+                  </div>
+                </div>
+                <div className="wp-kpi-card" style={{ borderTop: '3px solid #0891b2' }}>
+                  <div className="wp-kpi-label">Data volume</div>
+                  <div className="wp-kpi-value">{formatBytes(bytesMigrated)}</div>
+                  <div className="wp-kpi-sub">
+                    of {formatBytes(totalPlannedBytes)} · {rowsMigrated.toLocaleString()} rows
+                  </div>
+                </div>
+                <div className="wp-kpi-card" style={{ borderTop: '3px solid #16a34a' }}>
+                  <div className="wp-kpi-label">Waves completed</div>
+                  <div className="wp-kpi-value">
+                    {wavesCompleted} <span style={{ fontSize: '0.95rem', fontWeight: 500, color: 'var(--color-text-muted)' }}>/ {totalWaves}</span>
+                  </div>
+                  <div className="wp-kpi-sub">
+                    {wavesRunning > 0
+                      ? `${wavesRunning} ${wavesRunning === 1 ? 'wave' : 'waves'} running`
+                      : wavesPending > 0
+                        ? `${wavesPending} ${wavesPending === 1 ? 'wave' : 'waves'} pending`
+                        : totalWaves > 0
+                          ? 'All waves finished'
+                          : 'No waves generated'}
+                  </div>
+                </div>
+                <div className="wp-kpi-card" style={{ borderTop: `3px solid ${totalIssues > 0 ? '#dc2626' : '#94a3b8'}` }}>
+                  <div className="wp-kpi-label">Failed / Blocked</div>
+                  <div className="wp-kpi-value" style={{ color: totalIssues > 0 ? 'var(--color-error)' : 'inherit' }}>
+                    {totalIssues}
+                  </div>
+                  <div className="wp-kpi-sub">
+                    {tablesFailed} failed · {blockedObjects} unsupported/manual
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Staged / Extracted</div>
-              <div className="wp-kpi-value">{(summary.STAGED || 0) + (summary.EXTRACTED || 0)}</div>
-              <div className="wp-kpi-sub">{summary.STAGED || 0} staged · {summary.EXTRACTED || 0} extracted</div>
-            </div>
-            <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Pending</div>
-              <div className="wp-kpi-value">{summary.PENDING || 0}</div>
-              <div className="wp-kpi-sub">Queued for workers</div>
-            </div>
-            <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Failed</div>
-              <div className="wp-kpi-value" style={{ color: (summary.FAILED || 0) > 0 ? 'var(--color-error)' : 'inherit' }}>
-                {summary.FAILED || 0}
-              </div>
-              <div className="wp-kpi-sub">Idempotent retry supported</div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Migration Board (Waves x Tables) */}
           <section className="wp-card" style={{ marginTop: 16 }}>
@@ -340,23 +383,46 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   alignItems: 'flex-start',
                 }}
               >
-                {waves.map((w) => {
+                {waves.map((w, wIdx) => {
                   const q = boardSearch.trim().toLowerCase();
-                  const allTables = (w.tables || []).map((tbl) => {
-                    const tblParts = partitions.filter((p) => p.table_fqn === tbl);
-                    const hasFailed = tblParts.some((p) => p.status === 'FAILED');
-                    const allLoaded = tblParts.length > 0 && tblParts.every((p) => p.status === 'LOADED');
-                    const inProgress = tblParts.some((p) => ['STAGED', 'EXTRACTED', 'LOADING'].includes(p.status));
-                    const tblStatus = hasFailed
-                      ? 'Failed'
-                      : allLoaded
-                        ? 'Succeeded'
-                        : inProgress
-                          ? 'Running'
-                          : 'Pending';
-                    const rows = tblParts.reduce((s, p) => s + (p.row_count || 0), 0);
-                    return { tbl, tblStatus, rows };
-                  });
+                  const isLastWave = wIdx === waves.length - 1;
+                  const waveCodeObjects = isLastWave
+                    ? compatObjects
+                        .filter(
+                          (o) =>
+                            !['schema', 'table', 'primary_key', 'foreign_key'].includes((o.object_type || '').toLowerCase()) &&
+                            !o.excluded &&
+                            !['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()),
+                        )
+                        .map((o) => {
+                          const step9Ok = logs.some((l) => Number(l.step) === 9 && l.level !== 'ERROR');
+                          const step9Err = logs.some((l) => Number(l.step) === 9 && l.level === 'ERROR');
+                          return {
+                            tbl: o.source_fqn,
+                            type: o.object_type,
+                            tblStatus: step9Ok ? 'Succeeded' : step9Err ? 'Failed' : 'Pending',
+                            rows: 0,
+                          };
+                        })
+                    : [];
+                  const allTables = [
+                    ...(w.tables || []).map((tbl) => {
+                      const tblParts = partitions.filter((p) => p.table_fqn === tbl);
+                      const hasFailed = tblParts.some((p) => p.status === 'FAILED');
+                      const allLoaded = tblParts.length > 0 && tblParts.every((p) => p.status === 'LOADED');
+                      const inProgress = tblParts.some((p) => ['STAGED', 'EXTRACTED', 'LOADING'].includes(p.status));
+                      const tblStatus = hasFailed
+                        ? 'Failed'
+                        : allLoaded
+                          ? 'Succeeded'
+                          : inProgress
+                            ? 'Running'
+                            : 'Pending';
+                      const rows = tblParts.reduce((s, p) => s + (p.row_count || 0), 0);
+                      return { tbl, type: 'table', tblStatus, rows };
+                    }),
+                    ...waveCodeObjects,
+                  ];
 
                   const succeededCount = allTables.filter((c) => c.tblStatus === 'Succeeded').length;
                   const failedCount = allTables.filter((c) => c.tblStatus === 'Failed').length;
@@ -409,15 +475,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                         </StatusPill>
                       </div>
 
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>
-                          <span>{succeededCount} / {allTables.length} tables</span>
-                          <span>{pct}%</span>
-                        </div>
-                        <div style={{ height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: waveAccent, transition: 'width 0.3s ease' }} />
-                        </div>
-                      </div>
+
 
                       {cards.length === 0 ? (
                         <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', padding: '6px 0' }}>
@@ -468,7 +526,9 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                                   {c.tblStatus}
                                 </StatusPill>
                                 <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
-                                  {c.rows > 0 ? `${c.rows.toLocaleString()} rows` : '—'}
+                                  {c.type === 'table'
+                                    ? c.rows > 0 ? `${c.rows.toLocaleString()} rows` : '—'
+                                    : (c.type || '').toUpperCase()}
                                 </span>
                               </div>
                             </div>
@@ -480,14 +540,15 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                 })}
                 {(() => {
                   const q = boardSearch.trim().toLowerCase();
-                  const deferred = compatObjects
-                    .filter((o) => !['schema', 'table'].includes(o.object_type) && !o.excluded && !['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes(o.compatibility_status))
+                  const deferredObjects = compatObjects
+                    .filter((o) => !['schema', 'table', 'primary_key', 'foreign_key'].includes((o.object_type || '').toLowerCase()) && !o.excluded && !['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()))
                     .map((o) => ({
                       fqn: o.source_fqn,
                       type: o.object_type,
                       tblStatus: liveStatus === 'COMPLETED' ? 'Succeeded' : liveStatus === 'FAILED' && currentStep >= 9 ? 'Failed' : 'Pending',
                     }))
                     .filter((c) => (!q || c.fqn.toLowerCase().includes(q)) && (boardFilter === 'All' || c.tblStatus === boardFilter));
+                  const deferred = [];
 
                   const manualOrBlocked = compatObjects
                     .filter((o) => o.excluded || ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes(o.compatibility_status))
