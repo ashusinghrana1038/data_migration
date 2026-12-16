@@ -61,14 +61,79 @@ def get_migration_status(migration_id: str, db: Session = Depends(get_db)) -> di
         db.query(PartitionManifest).filter(PartitionManifest.migration_id == migration_id).all()
     )
     summary: dict[str, int] = {}
+    by_table: dict[str, list[PartitionManifest]] = {}
+    rows_migrated = 0
     for p in partitions:
         summary[p.status] = summary.get(p.status, 0) + 1
+        by_table.setdefault(p.table_fqn, []).append(p)
+        if p.status == "LOADED":
+            rows_migrated += int(p.row_count or 0)
+
+    from backend.app.db.models import CanonicalObject, MigrationWave
+
+    waves = db.query(MigrationWave).filter(MigrationWave.migration_id == migration_id).all()
+    planned_tables = [t for w in waves for t in (w.tables or [])]
+    tables_migrated = 0
+    tables_running = 0
+    tables_failed = 0
+    tables_pending = 0
+    for tbl in planned_tables:
+        t_parts = by_table.get(tbl, [])
+        if any(p.status == "FAILED" for p in t_parts):
+            tables_failed += 1
+        elif t_parts and all(p.status == "LOADED" for p in t_parts):
+            tables_migrated += 1
+        elif any(p.status in {"EXTRACTED", "STAGED", "LOADING"} for p in t_parts):
+            tables_running += 1
+        else:
+            tables_pending += 1
+
+    waves_completed = sum(1 for w in waves if (w.status or "").upper() in {"COMPLETED", "SUCCEEDED"})
+    waves_running = sum(1 for w in waves if (w.status or "").upper() in {"RUNNING", "IN_PROGRESS"})
+    waves_pending = max(0, len(waves) - waves_completed - waves_running)
+
+    blocked_objects = (
+        db.query(CanonicalObject)
+        .filter(CanonicalObject.migration_id == migration_id)
+        .all()
+    )
+    obj_by_fqn = {o.source_fqn.upper(): o for o in blocked_objects}
+    bytes_migrated = 0
+    total_planned_bytes = 0
+    for tbl in planned_tables:
+        obj = obj_by_fqn.get(tbl.upper())
+        tbl_bytes = int((obj.source_schema or {}).get("size_bytes", 0)) if obj else 0
+        total_planned_bytes += tbl_bytes
+        t_parts = by_table.get(tbl, [])
+        if t_parts and all(p.status == "LOADED" for p in t_parts):
+            bytes_migrated += tbl_bytes
+    blocked_count = sum(
+        1
+        for o in blocked_objects
+        if (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"}
+    )
+
     return {
         "migration_id": migration_id,
         "status": migration.status,
         "current_step": migration.current_step,
         "error_message": migration.error_message,
         "partition_summary": summary,
+        "execution_kpis": {
+            "tables_migrated": tables_migrated,
+            "tables_running": tables_running,
+            "tables_pending": tables_pending,
+            "tables_failed": tables_failed,
+            "total_planned_tables": len(planned_tables),
+            "rows_migrated": rows_migrated,
+            "bytes_migrated": bytes_migrated,
+            "total_planned_bytes": total_planned_bytes,
+            "waves_completed": waves_completed,
+            "waves_running": waves_running,
+            "waves_pending": waves_pending,
+            "total_waves": len(waves),
+            "blocked_objects": blocked_count,
+        },
     }
 
 

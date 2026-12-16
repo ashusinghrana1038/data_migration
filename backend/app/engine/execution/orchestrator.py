@@ -120,11 +120,27 @@ class MigrationOrchestrator:
             if migration.migrate_schema:
                 migration.current_step = 9
                 db.commit()
+                all_objs = db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).all()
+                skipped_sources = {
+                    o.source_fqn.upper()
+                    for o in all_objs
+                    if o.object_type == "table"
+                    and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
+                }
+                skipped_targets = {
+                    (o.target_fqn or "").lower()
+                    for o in all_objs
+                    if o.object_type == "table"
+                    and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
+                }
                 deferred = []
                 for o in ordered:
                     if o.object_type in {"schema", "table"}:
                         continue
-                    if o.compatibility_status in {"MANUAL", "SKIPPED"}:
+                    if o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"}:
+                        continue
+                    deps_upper = {str(d).upper() for d in (o.dependencies or [])}
+                    if deps_upper & skipped_sources or (o.target_fqn or "").lower() in skipped_targets:
                         continue
                     stmts = (o.target_schema or {}).get("statements") or []
                     deferred.append(
