@@ -397,10 +397,20 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                         .map((o) => {
                           const step9Ok = logs.some((l) => Number(l.step) === 9 && l.level !== 'ERROR');
                           const step9Err = logs.some((l) => Number(l.step) === 9 && l.level === 'ERROR');
+                          const tblStatus =
+                            liveStatus === 'RUNNING'
+                              ? currentStep >= 9
+                                ? 'Running'
+                                : 'Pending'
+                              : step9Ok
+                                ? 'Succeeded'
+                                : step9Err
+                                  ? 'Failed'
+                                  : 'Pending';
                           return {
                             tbl: o.source_fqn,
                             type: o.object_type,
-                            tblStatus: step9Ok ? 'Succeeded' : step9Err ? 'Failed' : 'Pending',
+                            tblStatus,
                             rows: 0,
                           };
                         })
@@ -551,12 +561,15 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   const deferred = [];
 
                   const manualOrBlocked = compatObjects
-                    .filter((o) => o.excluded || ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes(o.compatibility_status))
-                    .map((o) => ({
-                      fqn: o.source_fqn,
-                      type: o.object_type,
-                      label: o.excluded ? 'Excluded' : o.compatibility_status === 'MANUAL' ? 'Manual' : o.compatibility_status === 'UNSUPPORTED' ? 'Unsupported' : o.compatibility_status,
-                    }))
+                    .filter((o) => o.excluded || ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()))
+                    .map((o) => {
+                      const statusUpper = (o.compatibility_status || '').toUpperCase();
+                      return {
+                        fqn: o.source_fqn,
+                        type: o.object_type,
+                        label: o.excluded ? 'Excluded' : statusUpper === 'MANUAL' ? 'Manual' : statusUpper === 'UNSUPPORTED' ? 'Unsupported' : o.compatibility_status,
+                      };
+                    })
                     .filter((c) => !q || c.fqn.toLowerCase().includes(q));
 
                   return (
