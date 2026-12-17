@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BsTextIndentLeft, BsTextIndentRight } from 'react-icons/bs';
 import { AWS_CONFIG_TYPE, CLOUD_LABEL } from '../../BaseUrls';
 import { BrandLogo } from '../../shared/components/BrandLogo';
 import { Icon } from '../../shared/components/Icons';
@@ -42,6 +43,7 @@ export function AppShell({
   onSignOut,
   children,
 }) {
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
@@ -115,7 +117,10 @@ export function AppShell({
 
   return (
     <div className="app-shell">
-      <aside className="app-sidebar" aria-label="Primary navigation">
+      <aside
+        className={cn('app-sidebar', !sidebarOpen && 'is-collapsed')}
+        aria-label="Primary navigation"
+      >
         <div className="app-sidebar__brand">
           <BrandLogo />
         </div>
@@ -125,6 +130,8 @@ export function AppShell({
           <nav className="app-sidebar__nav">
             <button
               type="button"
+              title="Dashboard"
+              aria-label="Dashboard"
               className={cn('app-sidebar__item', route === 'dashboard' && 'is-active')}
               onClick={() => onNavigate('dashboard')}
             >
@@ -135,6 +142,8 @@ export function AppShell({
             </button>
             <button
               type="button"
+              title="Migrations"
+              aria-label="Migrations"
               className={cn('app-sidebar__item', route === 'migrations' && 'is-active')}
               onClick={() => onNavigate('migrations')}
             >
@@ -145,6 +154,8 @@ export function AppShell({
             </button>
             <button
               type="button"
+              title="Approvals"
+              aria-label="Approvals"
               className={cn('app-sidebar__item', route === 'approvals' && 'is-active')}
               onClick={() => onNavigate('approvals')}
             >
@@ -169,6 +180,8 @@ export function AppShell({
                   <button
                     key={item.id}
                     type="button"
+                    title={item.stepNum ? `${item.stepNum}. ${item.label}` : item.label}
+                    aria-label={item.label}
                     className={cn('app-sidebar__item', route === item.id && 'is-active')}
                     onClick={() => onNavigate(item.id)}
                   >
@@ -202,6 +215,8 @@ export function AppShell({
               <button
                 key={item.id}
                 type="button"
+                title={item.label}
+                aria-label={item.label}
                 className={cn('app-sidebar__item', route === item.id && 'is-active')}
                 onClick={() => onNavigate(item.id)}
               >
@@ -217,23 +232,39 @@ export function AppShell({
 
       <div className="app-main">
         <header className="app-topbar">
-          <div className="app-topbar__breadcrumbs" aria-label="Breadcrumb">
-            {breadcrumbs.map((crumb, idx) => (
-              <span key={crumb.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                {idx > 0 && <span>/</span>}
-                {crumb.route ? (
-                  <button
-                    type="button"
-                    className="app-topbar__crumb-btn"
-                    onClick={() => onNavigate(crumb.route)}
-                  >
-                    {crumb.label}
-                  </button>
-                ) : (
-                  <span className="app-topbar__crumb-current">{crumb.label}</span>
-                )}
-              </span>
-            ))}
+          <div className="app-topbar__left">
+            <button
+              type="button"
+              className="app-topbar__toggle"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            >
+              {sidebarOpen ? (
+                <BsTextIndentRight aria-hidden="true" />
+              ) : (
+                <BsTextIndentLeft aria-hidden="true" />
+              )}
+            </button>
+
+            <div className="app-topbar__breadcrumbs" aria-label="Breadcrumb">
+              {breadcrumbs.map((crumb, idx) => (
+                <span key={crumb.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {idx > 0 && <span>/</span>}
+                  {crumb.route ? (
+                    <button
+                      type="button"
+                      className="app-topbar__crumb-btn"
+                      onClick={() => onNavigate(crumb.route)}
+                    >
+                      {crumb.label}
+                    </button>
+                  ) : (
+                    <span className="app-topbar__crumb-current">{crumb.label}</span>
+                  )}
+                </span>
+              ))}
+            </div>
           </div>
 
           <div className="app-topbar__right">
