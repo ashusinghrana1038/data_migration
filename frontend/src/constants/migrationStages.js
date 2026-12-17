@@ -1,5 +1,5 @@
 /**
- * Canonical 11-step migration workflow & lifecycle statuses from the platform architecture.
+ * Canonical 9-step UI migration workflow & lifecycle statuses.
  */
 export const MIGRATION_STATUSES = {
   CREATED: 'CREATED',
@@ -13,15 +13,13 @@ export const MIGRATION_STATUSES = {
 };
 
 export const MIGRATION_STAGES = [
-  { step: 1, key: 'configuration', shortLabel: 'Configure', label: 'Migration Configuration' },
-  { step: 2, key: 'discovery', shortLabel: 'Discovery', label: 'Connection & Discovery' },
-  { step: 3, key: 'metadata_analysis', shortLabel: 'Analysis', label: 'Metadata Analysis' },
-  { step: 4, key: 'plan_approval', shortLabel: 'Plan', label: 'Migration Plan Generation' },
-  { step: 5, key: 'target_prep', shortLabel: 'Target Prep', label: 'Target Preparation' },
-  { step: 6, key: 'extraction', shortLabel: 'Extraction', label: 'Data Extraction' },
-  { step: 7, key: 'processing_staging', shortLabel: 'Staging', label: 'Data Processing & Transfer' },
-  { step: 8, key: 'loading', shortLabel: 'Loading', label: 'Data Loading' },
-  { step: 9, key: 'metadata_migration', shortLabel: 'Metadata', label: 'Metadata Migration' },
-  { step: 10, key: 'validation', shortLabel: 'Validation', label: 'Validation & Reconciliation' },
-  { step: 11, key: 'completion', shortLabel: 'Completion', label: 'Migration Completion' },
+  { step: 1, key: 'configuration', route: 'configure', shortLabel: 'Configure', label: 'Migration Configuration' },
+  { step: 2, key: 'discovery', route: 'discover', shortLabel: 'Discover', label: 'Connection & Discovery' },
+  { step: 3, key: 'metadata_analysis', route: 'analyze', shortLabel: 'Mappings', label: 'Metadata Analysis & Mappings' },
+  { step: 4, key: 'data_quality', route: 'quality', shortLabel: 'Quality Rules', label: 'Data Quality Rules' },
+  { step: 5, key: 'plan_approval', route: 'plan', shortLabel: 'Plan & waves', label: 'Migration Plan & Waves' },
+  { step: 6, key: 'execution', route: 'execute', shortLabel: 'Execute', label: 'Target Prep, Extraction & Loading' },
+  { step: 7, key: 'quarantine', route: 'quarantine', shortLabel: 'Quarantine', label: 'Quarantine Review' },
+  { step: 8, key: 'validation', route: 'validate', shortLabel: 'Validate', label: 'Validation & Reconciliation' },
+  { step: 9, key: 'completion', route: 'report', shortLabel: 'Report', label: 'Migration Completion & Report' },
 ];

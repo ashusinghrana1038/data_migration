@@ -6,20 +6,6 @@ import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJour
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 import { DatatypeTemplateDialog } from './DatatypeTemplateDialog';
 
-const TARGET_TYPE_OPTIONS = [
-  'STRING',
-  'DECIMAL(38,0)',
-  'DECIMAL(18,2)',
-  'BIGINT',
-  'INT',
-  'DOUBLE',
-  'BOOLEAN',
-  'DATE',
-  'TIMESTAMP',
-  'VARIANT',
-  'BINARY',
-];
-
 function getConfidenceColor(pct) {
   if (pct >= 85) return '#0f766e';
   if (pct >= 65) return '#b45309';
@@ -783,9 +769,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                     {draftColumns.map((col, idx) => {
                       const confPct = Math.round((col.confidence ?? 0.95) * 100);
                       const wire = getWireStyle(col.compatibility_status, col.overridden);
-                      const typeOptions = TARGET_TYPE_OPTIONS.includes(col.target_type)
-                        ? TARGET_TYPE_OPTIONS
-                        : [col.target_type, ...TARGET_TYPE_OPTIONS].filter(Boolean);
 
                       return (
                         <div
@@ -909,29 +892,14 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                               onChange={(e) => updateDraftColumn(idx, { target_name: e.target.value })}
                             />
                             {(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type ? (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', padding: '4px 2px' }}>
+                              <div style={{ fontSize: '0.73rem', color: 'var(--color-error)' }}>
                                 no Databricks equivalent
                               </div>
                             ) : (
-                              <select
-                                className="wp-select wp-mono"
-                                style={{
-                                  height: 30,
-                                  padding: '3px 8px',
-                                  fontSize: '0.75rem',
-                                  lineHeight: 1.3,
-                                  width: 'fit-content',
-                                  minWidth: 145,
-                                }}
-                                value={col.target_type || ''}
-                                onChange={(e) => updateDraftColumn(idx, { target_type: e.target.value })}
-                              >
-                                {typeOptions.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
+                              <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)' }}>
+                                {col.target_type}
+                                {col.nullable === false ? ' · NOT NULL' : ''}
+                              </div>
                             )}
                           </div>
                         </div>
@@ -959,7 +927,9 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                           <td className="wp-mono" style={{ fontWeight: 600 }}>{col.name}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.source_type}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.target_name}</td>
-                          <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.target_type}</td>
+                          <td className="wp-mono" style={{ fontSize: '0.76rem' }}>
+                            {col.target_type || 'no Databricks equivalent'}
+                          </td>
                           <td>{Math.round((col.confidence ?? 0.95) * 100)}%</td>
                           <td>
                             {col.pii_detected ? (
@@ -1130,7 +1100,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
       <JourneyFooter
         prev={{ id: 'discover', label: '2. Discovery' }}
         currentLabel="Step 3 · Mappings"
-        next={{ id: 'quality', label: 'Data Quality Rules' }}
+        next={{ id: 'quality', label: '4. Data Quality Rules' }}
         onNavigate={onNavigate}
       />
     </div>

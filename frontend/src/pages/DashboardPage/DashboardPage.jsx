@@ -1,3 +1,4 @@
+import { LuRefreshCw } from 'react-icons/lu';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 import './DashboardPage.css';
@@ -29,8 +30,14 @@ export function DashboardPage({
           
         </div>
         <div className="wp-header-actions">
-          <button type="button" className="wp-btn wp-btn--secondary" onClick={onRefresh}>
-            Refresh
+          <button
+            type="button"
+            className="wp-btn wp-btn--secondary"
+            onClick={onRefresh}
+            aria-label="Refresh dashboard"
+            title="Refresh dashboard"
+          >
+            <LuRefreshCw size={16} aria-hidden="true" focusable="false" />
           </button>
           <button
             type="button"
@@ -169,7 +176,7 @@ export function DashboardPage({
                             </span>
                           </div>
                         </td>
-                        <td style={{ color: 'var(--color-text-secondary)' }}>{m.current_step} / 11</td>
+                        <td style={{ color: 'var(--color-text-secondary)' }}>{m.uiStep || 1} / 9</td>
                         <td style={{ color: 'var(--color-text-muted)' }}>{m.updated}</td>
                       </tr>
                     ))

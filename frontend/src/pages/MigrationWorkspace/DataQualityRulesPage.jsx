@@ -224,9 +224,9 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
       </div>
 
       <StepGuideBanner
-        stepLabel="Data Quality Rules (Optional)"
+        stepLabel="Step 4 · Data Quality Rules (Optional)"
         prerequisites="Tables discovered and mapped in Step 3 (Mappings)."
-        nextAction="Add any NOT_NULL, REGEX, RANGE, or ALLOWED_VALUES rules per table/column, then proceed to Plan & waves. Rules with QUARANTINE action automatically route failing rows to Quarantine during execution."
+        nextAction="Add any NOT_NULL, REGEX, RANGE, or ALLOWED_VALUES rules per table/column, then proceed to Step 5 (Plan & waves). Rules with QUARANTINE action automatically route failing rows to Quarantine during execution."
       />
 
       <div className="wp-grid-4">
@@ -544,8 +544,8 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
 
       <JourneyFooter
         prev={{ id: 'analyze', label: '3. Mappings' }}
-        currentLabel="Data Quality Rules (Optional)"
-        next={{ id: 'plan', label: '4. Plan & Waves' }}
+        currentLabel="Step 4 · Data Quality Rules"
+        next={{ id: 'plan', label: '5. Plan & Waves' }}
         onNavigate={onNavigate}
       />
     </div>

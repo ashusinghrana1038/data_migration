@@ -37,7 +37,7 @@ export function MetadataMigrationPage({ migration, onNavigate }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 9 OF 9 · {migration.shortId} · METADATA MIGRATION</span>
+            <span>DEFERRED METADATA · {migration.shortId}</span>
             <StatusPill variant="neutral">DETERMINISTIC ONLY</StatusPill>
           </div>
           <h1 className="wp-page-title">Deferred metadata (views, procedures, functions & constraints)</h1>

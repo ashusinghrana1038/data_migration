@@ -22,6 +22,12 @@ def test_snowflake_to_databricks_type_mapping() -> None:
     assert tgt_v == "VARIANT"
     assert status_v == "Exact"
 
+    for unsupported_type in ("VECTOR", "GEOGRAPHY", "GEOMETRY", "EXOTIC_CUSTOM_TYPE"):
+        _, tgt_u, status_u, warnings_u = map_column_type(unsupported_type, mappings)
+        assert tgt_u is None
+        assert status_u == "Unsupported"
+        assert warnings_u
+
 
 def test_sqlglot_view_translation() -> None:
     pathway = get_pathway_registry().get("snowflake", "databricks")

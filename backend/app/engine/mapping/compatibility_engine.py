@@ -28,7 +28,7 @@ def map_column_type(
     *,
     precision: int | None = None,
     scale: int | None = None,
-) -> tuple[str, str, str, list[str]]:
+) -> tuple[str, str | None, str, list[str]]:
     """Map a source column type using pathway rules.
 
     Returns (canonical_type, target_type, compatibility_status, warnings).
@@ -41,12 +41,22 @@ def map_column_type(
     if not rule:
         return (
             base,
-            source_type,
+            None,
             CompatibilityStatus.UNSUPPORTED.value,
             [f"No type mapping rule found for '{source_type}'."],
         )
 
-    target = rule["target"]
+    warnings = [rule["warning"]] if rule.get("warning") else []
+    target = rule.get("target")
+    status = rule.get("status", CompatibilityStatus.CONVERTED.value)
+    if status == CompatibilityStatus.UNSUPPORTED.value or target is None:
+        return (
+            rule.get("canonical", base),
+            None,
+            CompatibilityStatus.UNSUPPORTED.value,
+            warnings or [f"Source type '{source_type}' has no supported target equivalent."],
+        )
+
     if rule.get("preserve_precision_scale"):
         if params:
             target = f"{target}({params})"
@@ -54,8 +64,7 @@ def map_column_type(
             s_val = scale if scale is not None else 0
             target = f"{target}({precision},{s_val})"
 
-    warnings = [rule["warning"]] if rule.get("warning") else []
-    return rule["canonical"], target, rule["status"], warnings
+    return rule["canonical"], target, status, warnings
 
 
 class CompatibilityEngine:

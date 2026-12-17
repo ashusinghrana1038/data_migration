@@ -6,13 +6,13 @@ export const SUPPORTED_PATHWAYS = [
     id: 'sql-server-to-snowflake',
     source: 'SQL Server',
     destination: 'Snowflake',
-    badge: 'Recommended first',
+    badge: '',
   },
   {
     id: 'snowflake-to-databricks',
     source: 'Snowflake',
     destination: 'Databricks',
-    badge: null,
+    badge: 'Recommended first',
   },
   {
     id: 'sql-server-to-postgresql',
@@ -24,7 +24,7 @@ export const SUPPORTED_PATHWAYS = [
     id: 'postgresql-to-snowflake',
     source: 'PostgreSQL',
     destination: 'Snowflake',
-    badge: 'CDC ready',
+    badge: '',
   },
   {
     id: 'oracle-to-snowflake-databricks',
