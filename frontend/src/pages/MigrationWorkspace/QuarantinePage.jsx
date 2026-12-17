@@ -120,7 +120,7 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
       </div>
 
       <StepGuideBanner
-        stepLabel="Quarantine Zone"
+        stepLabel="Step 7 · Quarantine"
         prerequisites="PySpark execution completed or running with Data Quality Rules enabled."
         nextAction="Review held batches (rows_read, good_rows, bad_rows) and click Promote to accept or Discard to drop quarantined records."
       />
@@ -283,9 +283,9 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
       </section>
 
       <JourneyFooter
-        prev={{ id: 'execute', label: '5. Execution' }}
-        currentLabel="Quarantine Zone"
-        next={{ id: 'validate', label: '6. Validation & Report' }}
+        prev={{ id: 'execute', label: '6. Execute' }}
+        currentLabel="Step 7 · Quarantine"
+        next={{ id: 'validate', label: '8. Validate' }}
         onNavigate={onNavigate}
       />
     </div>

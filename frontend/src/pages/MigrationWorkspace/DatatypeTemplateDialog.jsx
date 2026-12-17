@@ -212,6 +212,7 @@ export function DatatypeTemplateDialog({
                     >
                       <option value="Exact">Exact</option>
                       <option value="Converted">Converted</option>
+                      <option value="Unsupported">Unsupported</option>
                       <option value="MANUAL">MANUAL</option>
                     </select>
                   </td>

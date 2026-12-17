@@ -16,8 +16,6 @@ export const AUTH_COPY = {
   passwordPlaceholder: '•••••••••••',
   passwordHelper: 'Platform accounts require a second factor',
   submitButtonLabel: 'Sign in',
-  securityNotice:
-    'Connection credentials are never shown here. They are held in the secrets manager and resolved at run time.',
   showcaseEyebrow: 'ONE WORKFLOW · EVERY PATHWAY',
-  showcaseHeading: 'Migrate data and metadata with a plan a human approved.',
+  showcaseHeading: 'Migrate data and metadata using a plan approved by a human.',
 };

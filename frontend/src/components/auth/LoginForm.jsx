@@ -102,8 +102,6 @@ export function LoginForm({ onAuthenticated, ssoFeedback }) {
           </Button>
         </div>
       </form>
-
-      <p className="login-form__notice">{AUTH_COPY.securityNotice}</p>
     </div>
   );
 }

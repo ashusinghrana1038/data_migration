@@ -139,7 +139,7 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
               </StatusPill>
             )}
             <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
-              Step {active.current_step} of 11 · updated {active.updated}
+              Step {active.uiStep} of 9 · updated {active.updated}
             </span>
           </div>
         </div>
@@ -179,27 +179,27 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
         </div>
       )}
 
-      {/* 11-step horizontal workflow */}
+      {/* 9-step horizontal workflow */}
       <section className="wp-card">
         <div className="wp-card-header">
           <h2 className="wp-card-title">Workflow</h2>
           <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-            11 steps · Backend status: {active.status}
+            9 steps · Backend status: {active.status}
           </span>
         </div>
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(11, minmax(92px, 1fr))',
+            gridTemplateColumns: 'repeat(9, minmax(92px, 1fr))',
             gap: 8,
             overflowX: 'auto',
           }}
         >
           {MIGRATION_STAGES.map((s) => {
             const state =
-              active.lifecycle === 'COMPLETED' || s.step < active.current_step
+              active.lifecycle === 'COMPLETED' || s.step <= active.completedStep
                 ? 'done'
-                : s.step === active.current_step
+                : s.step === active.uiStep
                   ? active.lifecycle === 'FAILED'
                     ? 'error'
                     : 'active'
@@ -212,22 +212,7 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
                   : state === 'error'
                     ? 'var(--color-error)'
                     : '#e2e8f0';
-            const targetRoute =
-              s.step === 1
-                ? 'configure'
-                : s.step === 2
-                  ? 'discover'
-                  : s.step === 3
-                    ? 'analyze'
-                    : s.step === 4
-                      ? 'plan'
-                      : s.step <= 8
-                        ? 'execute'
-                        : s.step === 9
-                          ? 'metadata'
-                          : s.step === 10
-                            ? 'validate'
-                            : 'report';
+            const targetRoute = s.route || 'overview';
             return (
               <button
                 key={s.step}
@@ -493,7 +478,7 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
             <div className="wp-activity-list">
               {logs.length === 0 ? (
                 <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                  No execution logs yet. Approve the plan in Step 4 to start execution.
+                  No execution logs yet. Approve the plan in Step 5 to start execution.
                 </div>
               ) : (
                 logs.slice(-12).reverse().map((item) => {

@@ -111,17 +111,17 @@ type_mappings:
     status: Converted
     warning: "Databricks has no native TIME type; mapped to STRING"
   VECTOR:
-    canonical: ARRAY
-    target: STRING
-    status: Converted
-    warning: "Snowflake VECTOR mapped to STRING in Databricks"
+    canonical: VECTOR
+    target: null
+    status: Unsupported
+    warning: "Snowflake VECTOR has no native equivalent in Databricks Delta"
   GEOGRAPHY:
-    canonical: STRING
-    target: STRING
-    status: Converted
-    warning: "Snowflake GEOGRAPHY mapped to WKT/GeoJSON STRING"
+    canonical: GEOGRAPHY
+    target: null
+    status: Unsupported
+    warning: "Snowflake GEOGRAPHY has no native equivalent in Databricks Delta"
   GEOMETRY:
-    canonical: STRING
-    target: STRING
-    status: Converted
-    warning: "Snowflake GEOMETRY mapped to WKT/GeoJSON STRING"
+    canonical: GEOMETRY
+    target: null
+    status: Unsupported
+    warning: "Snowflake GEOMETRY has no native equivalent in Databricks Delta"

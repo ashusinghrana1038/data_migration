@@ -160,7 +160,7 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
       </div>
 
       <StepGuideBanner
-        stepLabel="Step 4 · Migration Plan & Waves"
+        stepLabel="Step 5 · Migration Plan & Waves"
         prerequisites="Mappings generated via AutoMapper in Step 3."
         nextAction="Click Generate plan & waves, review table strategies and Wave 1..N order, then approve & lock the plan."
       />
@@ -504,9 +504,9 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
       )}
 
       <JourneyFooter
-        prev={{ id: 'quality', label: 'Data Quality Rules' }}
-        currentLabel="Step 4 · Migration Plan & Waves"
-        next={{ id: 'execute', label: '5. Execution' }}
+        prev={{ id: 'quality', label: '4. Data Quality Rules' }}
+        currentLabel="Step 5 · Plan & Waves"
+        next={{ id: 'execute', label: '6. Execute' }}
         onNavigate={onNavigate}
       />
     </div>

@@ -3,6 +3,7 @@ import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { mapBackendStepToUiStep } from '../../utils/migrationMapper';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavigate, onRefresh }) {
@@ -106,6 +107,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
 
   const liveStatus = migrationStatus || 'CREATED';
   const currentStep = statusData?.current_step ?? migration?.current_step ?? 1;
+  const { uiStep } = mapBackendStepToUiStep(liveStatus, currentStep);
   const summary = statusData?.partition_summary || {};
   const totalRowsLoaded = useMemo(
     () => partitions.reduce((sum, p) => sum + (Number(p.row_count) || 0), 0),
@@ -193,8 +195,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEPS 6 · EXECUTION MONITOR</span>
-            
+            <span>STEP 6 OF 9 · EXECUTION MONITOR</span>
           </div>
           <h1 className="wp-page-title">{migration.name}</h1>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 }}>
@@ -202,7 +203,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
               {liveStatus}
             </StatusPill>
             <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
-              Step {currentStep} of 11 · {migration.pathway}
+              Step {uiStep} of 9 · {migration.pathway}
             </span>
           </div>
         </div>
@@ -231,8 +232,8 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       </div>
 
       <StepGuideBanner
-        stepLabel="Step 5 · Execution & Wave Monitor"
-        prerequisites="Migration plan & waves approved in Step 4."
+        stepLabel="Step 6 · Execution & Wave Monitor"
+        prerequisites="Migration plan & waves approved in Step 5."
         nextAction="Click Execute now (or monitor auto-started run) to track wave extraction, Databricks loading, deferred views/procedures/functions, and logs."
       />
 
@@ -240,7 +241,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
         <section className="wp-card" style={{ marginBottom: 16, background: '#fffbeb', border: '1px solid #fde68a' }}>
           <h2 className="wp-card-title" style={{ marginBottom: 6 }}>Plan approval required before execution</h2>
           <p className="wp-card-subtitle" style={{ marginBottom: 12 }}>
-            Current status is <strong>{liveStatus || 'CREATED'}</strong>. Generate and approve the migration plan in Step 4 before starting execution.
+            Current status is <strong>{liveStatus || 'CREATED'}</strong>. Generate and approve the migration plan in Step 5 before starting execution.
           </p>
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => onNavigate('plan')}>
             Go to Plan & Waves →
@@ -371,7 +372,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
 
             {waves.length === 0 ? (
               <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-                No waves generated yet. Generate a plan & waves in Step 4 to see the migration board.
+                No waves generated yet. Generate a plan & waves in Step 5 to see the migration board.
               </div>
             ) : (
               <div
@@ -958,9 +959,9 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
       )}
 
       <JourneyFooter
-        prev={{ id: 'plan', label: '4. Plan & Waves' }}
-        currentLabel="Step 5 · Execution"
-        next={{ id: 'quarantine', label: 'Quarantine' }}
+        prev={{ id: 'plan', label: '5. Plan & Waves' }}
+        currentLabel="Step 6 · Execute"
+        next={{ id: 'quarantine', label: '7. Quarantine' }}
         onNavigate={onNavigate}
       />
     </div>

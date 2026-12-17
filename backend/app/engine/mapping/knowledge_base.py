@@ -21,6 +21,7 @@ class KnowledgeBaseService:
         self, source_type: str, destination_type: str, db: Session
     ) -> DatatypeTemplate:
         pathway = self.pathway_registry.get(source_type, destination_type)
+        latest_rules = pathway.load_type_mappings()
         existing = (
             db.query(DatatypeTemplate)
             .filter(
@@ -30,6 +31,10 @@ class KnowledgeBaseService:
             .first()
         )
         if existing is not None:
+            if existing.rules != latest_rules:
+                existing.rules = latest_rules
+                db.commit()
+                db.refresh(existing)
             return existing
 
         tpl = DatatypeTemplate(
@@ -37,7 +42,7 @@ class KnowledgeBaseService:
             name=f"Default {pathway.source_type} -> {pathway.destination_type}",
             description=f"Built-in datatype mapping template for {pathway.pathway_id}.",
             is_default=True,
-            rules=pathway.load_type_mappings(),
+            rules=latest_rules,
         )
         db.add(tpl)
         db.commit()
@@ -112,6 +117,10 @@ class KnowledgeBaseService:
             tpl = db.get(DatatypeTemplate, migration.template_id)
             if tpl is None:
                 raise NotFoundError(f"Assigned datatype template '{migration.template_id}' not found.")
+            if tpl.is_default:
+                return self.ensure_default_template(
+                    migration.source_type, migration.destination_type, db
+                ).rules
             return tpl.rules
         default_tpl = self.ensure_default_template(
             migration.source_type, migration.destination_type, db

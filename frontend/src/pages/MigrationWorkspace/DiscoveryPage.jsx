@@ -507,7 +507,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
       )}
 
       <JourneyFooter
-        prev={{ id: 'configure', label: '1. Configure & Connections' }}
+        prev={{ id: 'configure', label: '1. Configure' }}
         currentLabel="Step 2 · Discovery"
         next={{ id: 'analyze', label: '3. Mappings' }}
         onNavigate={onNavigate}

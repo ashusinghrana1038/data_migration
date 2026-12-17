@@ -60,8 +60,6 @@ _TYPE_CONFIDENCE: dict[str, tuple[float, str]] = {
     "ARRAY": (0.75, "Semi-structured value stored as JSON text; queries need from_json / ':' paths"),
     "JSON": (0.75, "Semi-structured value stored as JSON text; queries need from_json / ':' paths"),
     "TIME": (0.70, "No TIME type in Databricks; stored as STRING"),
-    "GEOGRAPHY": (0.55, "Stored as WKT text; spatial semantics must be re-implemented"),
-    "GEOMETRY": (0.55, "Stored as WKT text; spatial semantics must be re-implemented"),
 }
 
 
