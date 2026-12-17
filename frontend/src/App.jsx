@@ -322,8 +322,10 @@ function App() {
         return next;
       });
       enqueueSnackbar('Migration deleted.', { variant: 'success' });
+      return true;
     } catch (err) {
       enqueueSnackbar(formatApiError(err, 'Unable to delete migration.'), { variant: 'error' });
+      return false;
     }
   };
 

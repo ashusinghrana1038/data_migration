@@ -277,6 +277,12 @@ p {
   border-color: var(--color-error-border);
 }
 
+.wp-pill--orange {
+  background: var(--color-orange-bg);
+  color: var(--color-orange);
+  border-color: var(--color-orange-border);
+}
+
 .wp-pill--purple {
   background: var(--color-purple-bg);
   color: var(--color-purple);
@@ -323,13 +329,13 @@ p {
 
 .wp-btn--secondary {
   background: var(--color-surface-light);
-  color: var(--color-text-primary);
-  border-color: var(--color-border-light);
+  color: var(--color-accent-indigo);
+  border-color: #cbd5e1;
 }
 
 .wp-btn--secondary:hover:not(:disabled) {
-  background: var(--color-surface-light-hover);
-  border-color: var(--color-border-input-hover);
+  background: rgba(67, 66, 93, 0.06);
+  border-color: var(--color-accent-indigo);
 }
 
 .wp-btn--danger {
@@ -418,9 +424,9 @@ p {
 }
 
 .wp-filter-pill.is-active {
-  background: #0f172a;
+  background: var(--color-brand-primary);
   color: #ffffff;
-  border-color: #0f172a;
+  border-color: var(--color-brand-primary);
 }
 
 /* Progress Bar */
@@ -449,6 +455,34 @@ p {
 
 .wp-progress-fill--warning {
   background: var(--color-warning-solid);
+}
+
+.wp-progress-fill--orange {
+  background: var(--color-orange-solid);
+}
+
+/* Table row collapse animation */
+.wp-row-collapse-cell {
+  overflow: hidden;
+  max-height: 72px;
+  transition: max-height 260ms ease, opacity 220ms ease, transform 220ms ease;
+}
+
+.wp-row--collapsing {
+  pointer-events: none;
+}
+
+.wp-row--collapsing > td {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-bottom-color: transparent !important;
+  transition: padding 260ms ease, border-color 200ms ease;
+}
+
+.wp-row--collapsing .wp-row-collapse-cell {
+  max-height: 0;
+  opacity: 0;
+  transform: translateX(-8px);
 }
 
 /* Banners */

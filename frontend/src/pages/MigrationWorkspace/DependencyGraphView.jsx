@@ -472,7 +472,7 @@ export function DependencyGraphView({ migration }) {
                     markerHeight="6.5"
                     orient="auto-start-reverse"
                   >
-                    <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2457e6" />
+                    <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#00043c" />
                   </marker>
                 </defs>
 
@@ -481,7 +481,7 @@ export function DependencyGraphView({ migration }) {
                     key={p.key}
                     d={p.d}
                     fill="none"
-                    stroke={p.highlighted ? '#2457e6' : '#6b5b64'}
+                    stroke={p.highlighted ? '#00043c' : '#6b5b64'}
                     strokeWidth={p.highlighted ? 2.1 : 1.35}
                     strokeOpacity={p.dimmed ? 0.16 : p.highlighted ? 1 : 0.78}
                     strokeDasharray={

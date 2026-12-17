@@ -162,11 +162,13 @@ export function DashboardPage({
                             <div className="wp-progress" style={{ flex: 1 }}>
                               <div
                                 className={`wp-progress-fill ${
-                                  m.lifecycle === 'FAILED'
-                                    ? 'wp-progress-fill--error'
-                                    : m.progress === 100
-                                      ? 'wp-progress-fill--success'
-                                      : ''
+                                  m.lifecycle === 'CANCELLED'
+                                    ? 'wp-progress-fill--orange'
+                                    : m.lifecycle === 'FAILED'
+                                      ? 'wp-progress-fill--error'
+                                      : m.progress === 100
+                                        ? 'wp-progress-fill--success'
+                                        : ''
                                 }`}
                                 style={{ width: `${m.progress}%` }}
                               />

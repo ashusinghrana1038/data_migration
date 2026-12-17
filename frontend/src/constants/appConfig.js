@@ -1,6 +1,6 @@
 export const APP_CONFIG = {
   brandName: 'Nagarro',
-  brandTagline: 'Data migration platform',
+  brandTagline: 'DEP.AI Migrator',
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
 };
 
@@ -11,7 +11,7 @@ export const AUTH_COPY = {
   ssoButtonLabel: 'Continue with company SSO',
   dividerLabel: 'or use a platform account',
   emailLabel: 'Username or work email',
-  emailPlaceholder: 'admin or priya.nair@example.com',
+  emailPlaceholder: 'admin',
   passwordLabel: 'Password',
   passwordPlaceholder: '•••••••••••',
   passwordHelper: 'Platform accounts require a second factor',

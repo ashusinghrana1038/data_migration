@@ -1,19 +1,27 @@
 :root {
-  /* Brand & Accent */
-  --color-brand-primary: #2457e6;
-  --color-brand-primary-hover: #1d49c9;
-  --color-brand-primary-active: #193fae;
-  --color-brand-focus-ring: rgba(36, 87, 230, 0.22);
+  /* DEP Platform Brand & Accent */
+  --color-brand-primary: #00043c;
+  --color-brand-primary-hover: #0d135e;
+  --color-brand-primary-active: #00032b;
+  --color-brand-focus-ring: rgba(0, 4, 60, 0.18);
+  --color-accent-teal: #47d7ac;
+  --color-accent-indigo: #43425d;
+  --color-accent-slate: #8798ad;
+
+  /* Sidebar (DEP Navy) */
+  --color-sidebar-bg: #00043c;
+  --color-sidebar-text: #d2d2d2;
+  --color-sidebar-muted: #8798ad;
 
   /* Light Surface */
-  --color-bg-canvas: #f8fafc;
+  --color-bg-canvas: #f8f8ff;
   --color-surface-light: #ffffff;
-  --color-surface-light-hover: #f8fafc;
-  --color-surface-subtle: #f1f5f9;
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #334155;
+  --color-surface-light-hover: #f4f5ff;
+  --color-surface-subtle: #eef0fa;
+  --color-text-primary: #43425d;
+  --color-text-secondary: #43425d;
   --color-text-muted: #64748b;
-  --color-text-subtle: #94a3b8;
+  --color-text-subtle: #8798ad;
   --color-border-light: #e2e8f0;
   --color-border-input-hover: #cbd5e1;
 
@@ -40,6 +48,11 @@
   --color-error: #dc2626;
   --color-error-bg: #fef2f2;
   --color-error-border: #fecaca;
+
+  --color-orange: #c2410c;
+  --color-orange-solid: #f97316;
+  --color-orange-bg: #fff7ed;
+  --color-orange-border: #fed7aa;
 
   --color-info: #1d4ed8;
   --color-info-bg: #eff6ff;

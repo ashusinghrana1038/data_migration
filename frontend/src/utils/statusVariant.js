@@ -29,10 +29,12 @@ export function getMigrationStatusVariant(status) {
   ) {
     return 'warning';
   }
+  if (s.includes('cancelled') || s.includes('canceled')) {
+    return 'orange';
+  }
   if (
     s.includes('failed') ||
     s.includes('fail') ||
-    s.includes('cancelled') ||
     s.includes('unsupported') ||
     s.includes('rejected') ||
     s.includes('manual') ||
