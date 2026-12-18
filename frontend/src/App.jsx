@@ -49,7 +49,7 @@ function App() {
   });
   const [isProcessingCognito, setIsProcessingCognito] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    return Boolean(params.get('code'));
+    return Boolean(params.get('code')) && !params.get('error');
   });
   const [route, setRoute] = useState(initialLocation.route);
   const [routeParams, setRouteParams] = useState(initialLocation.routeParams);
@@ -84,7 +84,8 @@ function App() {
     const authError = params.get('error');
 
     if (authError) {
-      enqueueSnackbar('SSO login failed. Please try again.', { variant: 'error' });
+      hideLoader();
+      enqueueSnackbar('SSO login failed or was cancelled. Please try again.', { variant: 'error' });
       window.history.replaceState({}, document.title, '/');
       return;
     }

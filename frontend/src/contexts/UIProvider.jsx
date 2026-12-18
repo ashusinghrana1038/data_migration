@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadingTracker } from '../services/loadingTracker';
+import { BouncingLoader } from '../shared/components/BouncingLoader';
 import { UIContext } from './UIContext';
 import './UIFeedback.css';
 
@@ -17,9 +18,16 @@ export function UIProvider({ children }) {
       setApiLoaderCount(count);
       setApiLoaderMessage(message);
     });
+    const handlePageShow = (event) => {
+      if (event.persisted) {
+        setManualLoaderCount(0);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
     const timers = timersRef.current;
     return () => {
       unsubscribe();
+      window.removeEventListener('pageshow', handlePageShow);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
     };
@@ -123,7 +131,7 @@ export function UIProvider({ children }) {
           aria-label="Loading"
         >
           <div className="wp-fullscreen-loader__card">
-            <div className="wp-fullscreen-loader__spinner" aria-hidden="true" />
+            <BouncingLoader />
             <div className="wp-fullscreen-loader__text">{visibleLoaderMessage}</div>
             <div className="wp-fullscreen-loader__sub">Please wait while the request completes…</div>
           </div>
