@@ -109,7 +109,7 @@ def convert_snowflake_object(
                 "source_sql": body or raw.get("description"),
                 "statements": [f"-- Review {lang} UDF {tgt_fqn}({arg_sql})\n-- Original:\n-- {body or raw.get('description', '')}"],
                 "artifacts": {},
-                "status": "MANUAL",
+                "status": "Unsupported",
                 "warnings": [f"{lang} UDF signature/body could not be auto-converted; manual setup required."],
                 "auto_apply": False,
             }
@@ -121,7 +121,7 @@ def convert_snowflake_object(
             "source_sql": body,
             "statements": [],
             "artifacts": {},
-            "status": "MANUAL",
+            "status": "Unsupported",
             "warnings": [f"{lang} UDF has no automatic Databricks equivalent; rewrite in Python/SQL."],
             "auto_apply": False,
         }
@@ -187,7 +187,7 @@ def convert_snowflake_object(
             "source_sql": body,
             "statements": [],
             "artifacts": {f"{tgt_fqn.replace('.', '_')}.py": notebook_src},
-            "status": "MANUAL",
+            "status": "Unsupported",
             "warnings": [f"{lang} procedure exported as Databricks Notebook draft (manual deployment)."],
             "auto_apply": False,
         }
@@ -269,7 +269,7 @@ def convert_snowflake_object(
             "source_sql": raw.get("definition"),
             "statements": [],
             "artifacts": {"job.json": json.dumps(job_spec, indent=2)},
-            "status": "MANUAL",
+            "status": "Unsupported",
             "warnings": [f"Snowflake {obj_type} converted to paused Databricks Job draft (manual import)."],
             "auto_apply": False,
         }
@@ -283,7 +283,7 @@ def convert_snowflake_object(
             "source_sql": raw.get("body"),
             "statements": [],
             "artifacts": {},
-            "status": "MANUAL",
+            "status": "Unsupported",
             "warnings": [f"{obj_type} requires manual Unity Catalog SET MASK / SET ROW FILTER setup."],
             "auto_apply": False,
         }
@@ -325,7 +325,7 @@ def convert_snowflake_object(
         "source_sql": None,
         "statements": [],
         "artifacts": {},
-        "status": "MANUAL",
+        "status": "Unsupported",
         "warnings": [f"Snowflake {obj_type} has no direct automated DDL; manual setup recommended."],
         "auto_apply": False,
     }

@@ -1,18 +1,14 @@
-"""Step 3: Table & Column Mappings (AutoMapper, overrides, KB templates)."""
+"""Step 3: Table & Column Mappings (AutoMapper AI agent & overrides)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from backend.app.api.schemas import (
-    ApplyTemplateRequest,
-    CanonicalObjectOverrideRequest,
-)
+from backend.app.api.schemas import CanonicalObjectOverrideRequest
 from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.db.models import (
     CanonicalObject,
-    DatatypeTemplate,
     DiscoverySnapshot,
     Migration,
 )
@@ -58,17 +54,11 @@ def run_automapper(migration_id: str, db: Session = Depends(get_db)) -> dict:
 
     objects = CompatibilityEngine().analyze(migration, snap.raw_metadata, db)
     tables = [o for o in objects if o.object_type == "table"]
-    pii_columns = {
-        o.source_fqn: o.target_schema.get("pii_columns", [])
-        for o in tables
-        if o.target_schema.get("pii_columns")
-    }
     return {
         "migration_id": migration_id,
         "status": migration.status,
         "total_mapped": len(objects),
         "tables_mapped": len(tables),
-        "pii_columns": pii_columns,
     }
 
 
@@ -147,43 +137,4 @@ def override_mapping(
         "target_schema": obj.target_schema,
         "compatibility_status": obj.compatibility_status,
         "excluded": obj.excluded,
-    }
-
-
-@router.post("/mappings/apply-template")
-def apply_mapping_template(
-    migration_id: str,
-    payload: ApplyTemplateRequest,
-    db: Session = Depends(get_db),
-) -> dict:
-    """Explicitly apply (or clear) a Knowledge Base datatype template and re-run AutoMapper."""
-    migration = db.get(Migration, migration_id)
-    if migration is None:
-        raise NotFoundError(f"Migration '{migration_id}' not found.")
-    if payload.template_id:
-        tpl = db.get(DatatypeTemplate, payload.template_id)
-        if tpl is None:
-            raise NotFoundError(f"Datatype template '{payload.template_id}' not found.")
-    migration.template_id = payload.template_id or None
-    db.commit()
-    db.refresh(migration)
-
-    snap = (
-        db.query(DiscoverySnapshot)
-        .filter(DiscoverySnapshot.migration_id == migration_id, DiscoverySnapshot.side == "source")
-        .order_by(DiscoverySnapshot.captured_at.desc())
-        .first()
-    )
-    total_mapped = 0
-    tables_mapped = 0
-    if snap is not None:
-        objects = CompatibilityEngine().analyze(migration, snap.raw_metadata, db)
-        total_mapped = len(objects)
-        tables_mapped = len([o for o in objects if o.object_type == "table"])
-
-    return {
-        "migration_id": migration_id,
-        "template_id": migration.template_id,
-        "total_mapped": total_mapped,
-        "tables_mapped": tables_mapped,
     }

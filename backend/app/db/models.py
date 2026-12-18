@@ -71,7 +71,6 @@ class Migration(Base):
     migrate_schema: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     migrate_data: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     cloud_target: Mapped[str] = mapped_column(String(32), nullable=False, default="azure")
-    template_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     destination_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default=MigrationStatus.CREATED.value)
@@ -237,23 +236,6 @@ class ExecutionLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
     migration: Mapped[Migration] = relationship(back_populates="logs")
-
-
-class DatatypeTemplate(Base):
-    """Knowledge Base reusable per-pathway datatype conversion template."""
-
-    __tablename__ = "datatype_templates"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    pathway_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    rules: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
-    )
 
 
 class MigrationWave(Base):

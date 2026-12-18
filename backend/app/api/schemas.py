@@ -19,7 +19,6 @@ class MigrationCreateRequest(BaseModel):
     migrate_schema: bool = True
     migrate_data: bool = True
     cloud_target: Literal["aws", "azure"] = "azure"
-    template_id: str | None = None
     source_connection_id: str | None = None
     destination_connection_id: str | None = None
     auto_prepare: bool = False
@@ -50,7 +49,6 @@ class MigrationResponse(BaseModel):
     migrate_schema: bool
     migrate_data: bool
     cloud_target: str
-    template_id: str | None = None
     source_connection_id: str | None = None
     destination_connection_id: str | None = None
     status: str
@@ -70,24 +68,6 @@ class CanonicalObjectOverrideRequest(BaseModel):
 class PlanApproveRequest(BaseModel):
     approved_by: str = Field(..., min_length=1, max_length=128)
     auto_execute: bool = True
-
-
-class DatatypeTemplateCreateRequest(BaseModel):
-    pathway_id: str = Field(..., min_length=1, max_length=128)
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
-    base_template_id: str | None = None
-    rules: dict[str, Any] = Field(default_factory=dict)
-
-
-class DatatypeTemplateUpdateRequest(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = None
-    rules: dict[str, Any] | None = None
-
-
-class ApplyTemplateRequest(BaseModel):
-    template_id: str | None = None
 
 
 class WaveApproveRequest(BaseModel):

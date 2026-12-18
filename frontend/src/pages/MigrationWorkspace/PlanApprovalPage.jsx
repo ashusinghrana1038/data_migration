@@ -300,6 +300,43 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
               </div>
             </section>
 
+            {(plan.excluded_objects || []).length > 0 && (
+              <section className="wp-card wp-card--flush">
+                <div className="wp-card-header" style={{ padding: '16px 20px 10px', marginBottom: 0 }}>
+                  <div>
+                    <h2 className="wp-card-title">Excluded objects ({plan.excluded_objects.length})</h2>
+                    <p className="wp-card-subtitle">Excluded in Mappings — skipped from waves, DDL, and data movement</p>
+                  </div>
+                </div>
+                <div className="wp-table-wrap">
+                  <table className="wp-table">
+                    <thead>
+                      <tr>
+                        <th>Status</th>
+                        <th>Type</th>
+                        <th>Source object</th>
+                        <th>Target object</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.excluded_objects.map((ex, idx) => (
+                        <tr key={`${ex.source_fqn}-${idx}`}>
+                          <td>
+                            <StatusPill variant="neutral" dot>Excluded</StatusPill>
+                          </td>
+                          <td>{(ex.object_type || '').toUpperCase()}</td>
+                          <td className="wp-mono" style={{ fontWeight: 600 }}>{ex.source_fqn}</td>
+                          <td className="wp-mono" style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                            {ex.target_fqn || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             {/* Partition Strategy */}
             <section className="wp-card wp-card--flush">
               <div className="wp-card-header" style={{ padding: '16px 20px 10px', marginBottom: 0 }}>

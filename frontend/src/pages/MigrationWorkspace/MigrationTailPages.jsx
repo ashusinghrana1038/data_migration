@@ -80,7 +80,7 @@ export function MetadataMigrationPage({ migration, onNavigate }) {
                     <td className="wp-mono" style={{ fontWeight: 600 }}>{o.source_fqn}</td>
                     <td>{o.object_type}</td>
                     <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{o.target_fqn}</td>
-                    <td>{o.compatibility_status !== 'MANUAL' ? 'Yes' : 'Manual'}</td>
+                    <td>{!['MANUAL', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()) ? 'Yes' : 'Unsupported'}</td>
                     <td>
                       <StatusPill variant={getMigrationStatusVariant(o.compatibility_status)} dot>{o.compatibility_status}</StatusPill>
                     </td>
@@ -285,12 +285,12 @@ export function ReportPage({ migration }) {
           <div className="wp-kpi-sub">{summary.validation_failed ?? 0} failed</div>
         </div>
         <div className="wp-kpi-card">
-          <div className="wp-kpi-label">Manual / Skipped / Failed</div>
+          <div className="wp-kpi-label">Unsupported / Skipped / Failed</div>
           <div className="wp-kpi-value" style={{ color: (summary.manual_or_skipped || 0) + (summary.failed_partitions || 0) > 0 ? 'var(--color-error)' : 'inherit' }}>
             {(summary.manual_or_skipped ?? 0) + (summary.failed_partitions ?? 0)}
           </div>
           <div className="wp-kpi-sub">
-            {summary.manual_or_skipped ?? 0} manual/excluded · {summary.failed_partitions ?? 0} failed partitions
+            {summary.manual_or_skipped ?? 0} unsupported/excluded · {summary.failed_partitions ?? 0} failed partitions
           </div>
         </div>
       </div>
@@ -343,7 +343,7 @@ export function ReportPage({ migration }) {
           </section>
           <section className="wp-card wp-card--flush">
             <div className="wp-card-header" style={{ padding: '16px 20px 10px', marginBottom: 0 }}>
-              <h2 className="wp-card-title">Manual / Excluded objects ({(report.manual_or_skipped_objects || []).length})</h2>
+              <h2 className="wp-card-title">Unsupported / Excluded objects ({(report.manual_or_skipped_objects || []).length})</h2>
             </div>
             <div className="wp-table-wrap">
               <table className="wp-table">
@@ -359,7 +359,7 @@ export function ReportPage({ migration }) {
                   {(report.manual_or_skipped_objects || []).length === 0 ? (
                     <tr>
                       <td colSpan={4} style={{ textAlign: 'center', padding: 18, color: 'var(--color-text-muted)' }}>
-                        No manual, skipped, or excluded objects.
+                        No unsupported, skipped, or excluded objects.
                       </td>
                     </tr>
                   ) : (
@@ -368,8 +368,8 @@ export function ReportPage({ migration }) {
                         <td className="wp-mono" style={{ fontWeight: 600 }}>{o.source_fqn}</td>
                         <td>{o.object_type}</td>
                         <td>
-                          <StatusPill variant={o.status === 'MANUAL' ? 'error' : 'warning'} dot>
-                            {o.status}
+                          <StatusPill variant={['MANUAL', 'UNSUPPORTED'].includes((o.status || '').toUpperCase()) ? 'error' : 'warning'} dot>
+                            {['MANUAL', 'UNSUPPORTED'].includes((o.status || '').toUpperCase()) ? 'Unsupported' : o.status}
                           </StatusPill>
                         </td>
                         <td style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>

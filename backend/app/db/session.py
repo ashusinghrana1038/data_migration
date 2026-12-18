@@ -42,8 +42,6 @@ def init_db(database_url: str | None = None) -> Engine:
     if insp.has_table("migrations"):
         cols = {c["name"] for c in insp.get_columns("migrations")}
         with _engine.begin() as conn:
-            if "template_id" not in cols:
-                conn.execute(text("ALTER TABLE migrations ADD COLUMN template_id VARCHAR(36)"))
             if "source_connection_id" not in cols:
                 conn.execute(text("ALTER TABLE migrations ADD COLUMN source_connection_id VARCHAR(36)"))
             if "destination_connection_id" not in cols:

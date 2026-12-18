@@ -71,7 +71,7 @@ class PathwayProfile(ABC):
             "source_sql": None,
             "statements": [],
             "artifacts": {},
-            "status": "MANUAL",
+            "status": "Unsupported",
             "warnings": ["No automated object converter implemented for this pathway."],
             "auto_apply": False,
         }
