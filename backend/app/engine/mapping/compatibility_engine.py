@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -15,78 +16,31 @@ from backend.app.db.models import (
     MigrationStatus,
 )
 from backend.app.engine.mapping.automapper import AutoMapper
-from backend.app.engine.mapping.knowledge_base import KnowledgeBaseService
 from backend.app.pathways.base import PathwayProfile
 from backend.app.pathways.registry import PathwayRegistry, get_pathway_registry
 
-_BASE_TYPE_RE = re.compile(r"^([A-Za-z0-9_]+)(?:\(([^)]+)\))?")
-
-
-def map_column_type(
-    source_type: str,
-    type_mappings: dict[str, Any],
-    *,
-    precision: int | None = None,
-    scale: int | None = None,
-) -> tuple[str, str | None, str, list[str]]:
-    """Map a source column type using pathway rules.
-
-    Returns (canonical_type, target_type, compatibility_status, warnings).
-    """
-    match = _BASE_TYPE_RE.match(source_type.strip().upper())
-    base = match.group(1) if match else source_type.strip().upper()
-    params = match.group(2) if match else None
-
-    rule = type_mappings.get(base)
-    if not rule:
-        return (
-            base,
-            None,
-            CompatibilityStatus.UNSUPPORTED.value,
-            [f"No type mapping rule found for '{source_type}'."],
-        )
-
-    warnings = [rule["warning"]] if rule.get("warning") else []
-    target = rule.get("target")
-    status = rule.get("status", CompatibilityStatus.CONVERTED.value)
-    if status == CompatibilityStatus.UNSUPPORTED.value or target is None:
-        return (
-            rule.get("canonical", base),
-            None,
-            CompatibilityStatus.UNSUPPORTED.value,
-            warnings or [f"Source type '{source_type}' has no supported target equivalent."],
-        )
-
-    if rule.get("preserve_precision_scale"):
-        if params:
-            target = f"{target}({params})"
-        elif precision is not None:
-            s_val = scale if scale is not None else 0
-            target = f"{target}({precision},{s_val})"
-
-    return rule["canonical"], target, status, warnings
-
 
 class CompatibilityEngine:
-    """Normalizes discovered metadata into CanonicalObjects using Knowledge Base + AutoMapper."""
+    """Normalizes discovered metadata into CanonicalObjects using the AutoMapper AI agent."""
 
     def __init__(
         self,
         pathway_registry: PathwayRegistry | None = None,
-        kb_service: KnowledgeBaseService | None = None,
         automapper: AutoMapper | None = None,
     ) -> None:
         self.pathway_registry = pathway_registry or get_pathway_registry()
-        self.kb_service = kb_service or KnowledgeBaseService(self.pathway_registry)
         self.automapper = automapper or AutoMapper()
 
     def analyze(
-        self, migration: Migration, raw_metadata: dict[str, Any], db: Session
+        self,
+        migration: Migration,
+        raw_metadata: dict[str, Any],
+        db: Session,
+        on_object_mapped: Callable[[CanonicalObject], None] | None = None,
     ) -> list[CanonicalObject]:
         pathway: PathwayProfile = self.pathway_registry.get(
             migration.source_type, migration.destination_type
         )
-        type_mappings = self.kb_service.resolve_type_mappings(migration, db)
 
         # Replace previous canonical objects if re-running discovery
         db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).delete()
@@ -110,7 +64,7 @@ class CompatibilityEngine:
             )
             created.append(obj)
 
-        # 2. Tables
+        # 2. Tables (mapped by AutoMapper AI Agent)
         for tbl in raw_metadata.get("tables", []):
             src_fqn = tbl["fqn"]
             parts = src_fqn.split(".")
@@ -120,37 +74,19 @@ class CompatibilityEngine:
             target_schema_name = f"{db_part.lower()}__{schema_part.lower()}"
             tgt_fqn = f"{target_catalog}.{target_schema_name}.{table_part.lower()}"
 
-            mapped_cols: list[dict[str, Any]] = []
-            tbl_warnings: list[str] = []
-            overall_status = CompatibilityStatus.EXACT.value
-
-            for col in tbl.get("columns", []):
-                canon, tgt_type, col_status, col_warnings = map_column_type(
-                    col["data_type"],
-                    type_mappings,
-                    precision=col.get("precision"),
-                    scale=col.get("scale"),
-                )
-                if col_status == CompatibilityStatus.UNSUPPORTED.value:
-                    overall_status = CompatibilityStatus.UNSUPPORTED.value
-                elif (
-                    col_status == CompatibilityStatus.CONVERTED.value
-                    and overall_status != CompatibilityStatus.UNSUPPORTED.value
-                ):
-                    overall_status = CompatibilityStatus.CONVERTED.value
-                tbl_warnings.extend(col_warnings)
-                mapped_cols.append(
-                    {
-                        "name": col["name"].lower(),
-                        "source_type": col["data_type"],
-                        "canonical_type": canon,
-                        "target_type": tgt_type,
-                        "nullable": col.get("nullable", True),
-                        "compatibility_status": col_status,
-                    }
-                )
-
-            enriched_cols, avg_conf, suggested_masking = self.automapper.enrich_columns(mapped_cols)
+            (
+                enriched_cols,
+                avg_conf,
+                overall_status,
+                tbl_warnings,
+                table_reasoning,
+            ) = self.automapper.map_table(
+                source_system=migration.source_type,
+                destination_system=migration.destination_type,
+                source_fqn=src_fqn,
+                target_fqn=tgt_fqn,
+                source_columns=tbl.get("columns", []),
+            )
 
             obj = CanonicalObject(
                 migration_id=migration.id,
@@ -162,13 +98,15 @@ class CompatibilityEngine:
                     "columns": enriched_cols,
                     "row_count": tbl.get("row_count", 0),
                     "confidence": avg_conf,
-                    "pii_columns": sorted(suggested_masking.keys()),
+                    "table_reasoning": table_reasoning,
                 },
                 compatibility_status=overall_status,
                 warnings=sorted(set(tbl_warnings)),
                 dependencies=[f"{source_db}.{schema_part}"],
             )
             created.append(obj)
+            if on_object_mapped is not None:
+                on_object_mapped(obj)
 
         # 3. Views
         table_fqn_map = {o.source_fqn: o.target_fqn for o in created if o.object_type == "table"}
@@ -224,7 +162,7 @@ class CompatibilityEngine:
                     "statements": stmts,
                     "artifacts": res.get("artifacts", {}),
                 },
-                compatibility_status=res.get("status", CompatibilityStatus.MANUAL.value),
+                compatibility_status=res.get("status", CompatibilityStatus.UNSUPPORTED.value),
                 warnings=res.get("warnings", []),
                 translated_sql=stmts[0] if stmts else None,
                 dependencies=[f"{source_db}.{schema_part}"],

@@ -106,19 +106,33 @@ class MigrationPlanner:
                 step_num += 1
 
         # Step 9: Deferred views, constraints & converted code objects
+        skipped_table_fqns = {
+            o.source_fqn.upper()
+            for o in objects
+            if o.object_type == "table"
+            and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
+        }
         if migration.migrate_schema:
             for obj in ordered:
-                if obj.object_type not in {"schema", "table"} and obj.compatibility_status not in {"MANUAL", "SKIPPED"}:
-                    execution_steps.append(
-                        {
-                            "step": step_num,
-                            "phase": "metadata_apply",
-                            "action": f"apply_{obj.object_type}",
-                            "source": obj.source_fqn,
-                            "target": obj.target_fqn,
-                        }
-                    )
-                    step_num += 1
+                if obj.object_type in {"schema", "table"}:
+                    continue
+                if (obj.compatibility_status or "").upper() in {"MANUAL", "SKIPPED", "UNSUPPORTED"}:
+                    continue
+                if obj.object_type in {"primary_key", "foreign_key"}:
+                    src_tbl = str((obj.source_schema or {}).get("table_fqn") or "").upper()
+                    ref_tbl = str((obj.source_schema or {}).get("referenced_table_fqn") or "").upper()
+                    if src_tbl in skipped_table_fqns or ref_tbl in skipped_table_fqns:
+                        continue
+                execution_steps.append(
+                    {
+                        "step": step_num,
+                        "phase": "metadata_apply",
+                        "action": f"apply_{obj.object_type}",
+                        "source": obj.source_fqn,
+                        "target": obj.target_fqn,
+                    }
+                )
+                step_num += 1
 
         # Step 10: Validation
         for obj in ordered:

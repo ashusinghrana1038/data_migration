@@ -4,7 +4,6 @@ import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
-import { DatatypeTemplateDialog } from './DatatypeTemplateDialog';
 
 function getConfidenceColor(pct) {
   if (pct >= 85) return '#0f766e';
@@ -32,9 +31,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const [tab, setTab] = useState('mappings');
   const [mappingView, setMappingView] = useState('canvas');
   const [compatObjects, setCompatObjects] = useState([]);
-  const [templates, setTemplates] = useState([]);
-  const [selectedTemplateId, setSelectedTemplateId] = useState(migration?.template_id || '');
-  const [showKbModal, setShowKbModal] = useState(false);
   const [dqRules, setDqRules] = useState([]);
   const [dqTable, setDqTable] = useState('');
   const [dqCol, setDqCol] = useState('');
@@ -42,6 +38,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const [dqParam, setDqParam] = useState('');
 
   const [selectedCompatId, setSelectedCompatId] = useState(null);
+  const [selectedColIdx, setSelectedColIdx] = useState(null);
   const [targetFqnInput, setTargetFqnInput] = useState('');
   const [draftColumns, setDraftColumns] = useState([]);
   const [hasColEdits, setHasColEdits] = useState(false);
@@ -50,32 +47,20 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const { enqueueSnackbar } = useUI();
 
   const migrationId = migration?.id;
-  const srcType = migration?.source_type;
-  const dstType = migration?.destination_type;
 
   useEffect(() => {
-    setSelectedTemplateId(migration?.template_id || '');
-  }, [migration?.template_id]);
+    setSelectedColIdx(null);
+  }, [selectedCompatId]);
 
   const loadAnalysis = useCallback(async () => {
     if (!migrationId) return;
     try {
-      const [compat, tpls, rules] = await Promise.all([
+      const [compat, rules] = await Promise.all([
         migrationApi.getCompatibility(migrationId, { skipLoader: true }).catch(() => []),
-        migrationApi
-          .listTemplates(
-            {
-              source_type: srcType,
-              destination_type: dstType,
-            },
-            { skipLoader: true },
-          )
-          .catch(() => []),
         migrationApi.listQualityRules(migrationId, { skipLoader: true }).catch(() => []),
       ]);
       const cList = Array.isArray(compat) ? compat : [];
       setCompatObjects(cList);
-      setTemplates(Array.isArray(tpls) ? tpls : []);
       setDqRules(Array.isArray(rules) ? rules : []);
       const tbls = cList.filter((c) => c.object_type === 'table');
       if (tbls.length > 0) {
@@ -85,7 +70,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
     } catch {
       // ignore
     }
-  }, [migrationId, srcType, dstType]);
+  }, [migrationId]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -160,14 +145,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
     [columnRows],
   );
 
-  const activeTemplate = useMemo(
-    () => templates.find((t) => t.id === selectedTemplateId) || templates[0] || null,
-    [templates, selectedTemplateId],
-  );
-
-  const isSelectedTemplateApplied =
-    Boolean(migration?.template_id) && migration.template_id === selectedTemplateId;
-
   if (!migration) {
     return (
       <div className="wp-page">
@@ -222,7 +199,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
 
   const handleRecommendMappings = async () => {
     try {
-      const res = await migrationApi.recommendMappings(migration.id);
+      const res = await migrationApi.streamRecommendMappings(migration.id);
       await loadAnalysis();
       if (onRefresh) await onRefresh();
       enqueueSnackbar(
@@ -231,45 +208,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
       );
     } catch (err) {
       enqueueSnackbar(formatApiError(err, 'Failed to run AutoMapper.'), { variant: 'error' });
-    }
-  };
-
-  const handleApplyTemplate = async () => {
-    try {
-      const res = await migrationApi.applyMappingTemplate(migration.id, selectedTemplateId || null);
-      await loadAnalysis();
-      if (onRefresh) await onRefresh();
-      enqueueSnackbar(
-        res.template_id
-          ? `Knowledge Base template applied (${res.tables_mapped} tables re-mapped).`
-          : 'Cleared Knowledge Base template; reverted to baseline rules.',
-        { variant: 'success' },
-      );
-    } catch (err) {
-      enqueueSnackbar(formatApiError(err, 'Failed to apply Knowledge Base template.'), { variant: 'error' });
-    }
-  };
-
-  const handleSaveTemplateChanges = async (templateId, payload) => {
-    try {
-      await migrationApi.updateTemplate(templateId, payload);
-      await loadAnalysis();
-      setShowKbModal(false);
-      enqueueSnackbar('Knowledge Base template updated.', { variant: 'success' });
-    } catch (err) {
-      enqueueSnackbar(formatApiError(err, 'Failed to update template.'), { variant: 'error' });
-    }
-  };
-
-  const handleSaveAsNewTemplate = async (payload) => {
-    try {
-      const created = await migrationApi.createTemplate(payload);
-      setSelectedTemplateId(created.id);
-      await loadAnalysis();
-      setShowKbModal(false);
-      enqueueSnackbar(`Created template "${created.name}". Click Apply to use it.`, { variant: 'success' });
-    } catch (err) {
-      enqueueSnackbar(formatApiError(err, 'Failed to create template.'), { variant: 'error' });
     }
   };
 
@@ -347,7 +285,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
           </div>
           <h1 className="wp-page-title">Mappings</h1>
           <p className="wp-page-subtitle">
-            Map source tables and columns to destination tables and apply Knowledge Base datatype templates.
+            Map source tables and columns to destination tables using the AutoMapper AI agent.
           </p>
         </div>
         <div className="wp-header-actions">
@@ -363,7 +301,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
       <StepGuideBanner
         stepLabel="Step 3 · Mappings"
         prerequisites="Discovery snapshot completed in Step 2."
-        nextAction="Click Run AutoMapper, optionally select & Apply a Knowledge Base template, inspect table sizes and column mappings, then configure optional Data Quality Rules or continue to Plan & waves."
+        nextAction="Click Run AutoMapper to map columns with the AI agent, inspect table sizes and column mappings, then configure optional Data Quality Rules or continue to Plan & waves."
       />
 
       {tableObjects.length === 0 && (
@@ -382,7 +320,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
           <div>
             <h2 className="wp-card-title" style={{ marginBottom: 4 }}>Ready to run AutoMapper</h2>
             <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
-              AutoMapper maps source tables and columns, detects PII columns, and prepares views/procedures/functions for deployment.
+              AutoMapper maps source tables and columns, and prepares views, procedures, and functions for deployment.
             </p>
           </div>
           <button type="button" className="wp-btn wp-btn--primary" onClick={handleRecommendMappings}>
@@ -411,26 +349,20 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div className="wp-grid-4">
             <div className="wp-kpi-card">
-              <div className="wp-kpi-label" style={{ color: 'var(--color-success)' }}>● Exact mappings</div>
+              <div className="wp-kpi-label" style={{ color: 'var(--color-success)', fontWeight: 700 }}>Exact Mappings</div>
               <div className="wp-kpi-value">{exactColCount}</div>
-              <div className="wp-kpi-sub">Move as-is, same meaning</div>
             </div>
             <div className="wp-kpi-card">
-              <div className="wp-kpi-label" style={{ color: 'var(--color-warning)' }}>◆ Converted mappings</div>
+              <div className="wp-kpi-label" style={{ color: 'var(--color-warning)', fontWeight: 700 }}>Converted Mappings</div>
               <div className="wp-kpi-value">{convertedColCount}</div>
-              <div className="wp-kpi-sub">Mapped with datatype rules</div>
             </div>
             <div className="wp-kpi-card">
-              <div className="wp-kpi-label" style={{ color: 'var(--color-error)' }}>▲ Manual mappings</div>
+              <div className="wp-kpi-label" style={{ color: 'var(--color-error)', fontWeight: 700 }}>Unsupported Mappings</div>
               <div className="wp-kpi-value">{manualColCount}</div>
-              <div className="wp-kpi-sub">Unsupported column types</div>
             </div>
             <div className="wp-kpi-card">
-              <div className="wp-kpi-label">Knowledge Base</div>
-              <div className="wp-kpi-value" style={{ fontSize: '1.25rem' }}>
-                {migration.template_id ? 'Applied' : 'Baseline'}
-              </div>
-              <div className="wp-kpi-sub">{tableObjects.length} tables · {columnRows.length} columns</div>
+              <div className="wp-kpi-label" style={{ fontWeight: 700 }}>Tables Mapped</div>
+              <div className="wp-kpi-value">{tableObjects.length}</div>
             </div>
           </div>
 
@@ -507,7 +439,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                           <td className="wp-mono" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
                             {obj.source_fqn}
                           </td>
-                          <td className="wp-mono" style={{ fontSize: '0.76rem', color: 'var(--color-text-secondary)' }}>
+                          <td className="wp-mono" style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
                             {obj.target_fqn}
                           </td>
                           <td>
@@ -519,7 +451,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                                   </span>
                                 </div>
                                 {obj.row_count != null && (
-                                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--color-text-muted)' }}>
                                     {Number(obj.row_count).toLocaleString()} rows
                                   </span>
                                 )}
@@ -550,13 +482,13 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                               <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>{avgConf}%</span>
                             </div>
                           </td>
-                          <td style={{ fontSize: '0.78rem' }}>{lowestConf}%</td>
-                          <td style={{ fontSize: '0.78rem' }}>{cols.length}</td>
+                          <td style={{ fontSize: '0.78rem', fontWeight: 600 }}>{lowestConf}%</td>
+                          <td style={{ fontSize: '0.78rem', fontWeight: 600 }}>{cols.length}</td>
                           <td>
                             <div style={{ display: 'flex', gap: 4, flexWrap: 'nowrap' }}>
                               {exactCols > 0 && <StatusPill variant="success">{exactCols} Exact</StatusPill>}
                               {convCols > 0 && <StatusPill variant="warning">{convCols} Converted</StatusPill>}
-                              {manualCols > 0 && <StatusPill variant="error">{manualCols} Manual</StatusPill>}
+                              {manualCols > 0 && <StatusPill variant="error">{manualCols} Unsupported</StatusPill>}
                             </div>
                           </td>
                           <td onClick={(e) => e.stopPropagation()}>
@@ -587,75 +519,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                   <span>Source: <strong className="wp-mono">{selectedCompat.source_fqn}</strong></span>
                   <span>Target: <strong className="wp-mono">{targetFqnInput || selectedCompat.target_fqn}</strong></span>
-                </div>
-              </div>
-
-              {/* Datatype Knowledge Base Bar (matching reference UI) */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  padding: '12px 14px',
-                  marginBottom: 14,
-                  background: '#f8fafc',
-                  border: '1px solid var(--color-border-light)',
-                  borderRadius: 'var(--radius-md)',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <strong style={{ fontSize: '0.84rem' }}>Datatype Knowledge Base</strong>
-                    {isSelectedTemplateApplied && activeTemplate ? (
-                      <StatusPill variant="success">
-                        Applied · {Object.keys(activeTemplate.rules || {}).length} Rules
-                      </StatusPill>
-                    ) : (
-                      <StatusPill variant="neutral">
-                        {migration.template_id ? 'Pending apply' : 'Not applied (baseline)'}
-                      </StatusPill>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
-                    Choose a pathway template and click Apply to re-map columns using Knowledge Base rules
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <select
-                    aria-label="Datatype Knowledge Base"
-                    className="wp-select"
-                    style={{ width: 'auto', minWidth: 310, height: 34, padding: '4px 10px', fontSize: '0.8rem' }}
-                    value={selectedTemplateId}
-                    onChange={(e) => setSelectedTemplateId(e.target.value)}
-                  >
-                    <option value="">Default rules (no template)</option>
-                    {templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({Object.keys(t.rules || {}).length} rules)
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="wp-btn wp-btn--primary wp-btn--sm"
-                    disabled={
-                      selectedTemplateId === (migration.template_id || '') &&
-                      (selectedTemplateId !== '' || !migration.template_id)
-                    }
-                    onClick={handleApplyTemplate}
-                  >
-                    {isSelectedTemplateApplied ? 'Applied' : 'Apply'}
-                  </button>
-                  <button
-                    type="button"
-                    className="wp-btn wp-btn--secondary wp-btn--sm"
-                    disabled={!activeTemplate}
-                    onClick={() => setShowKbModal(true)}
-                  >
-                    View / Edit rules
-                  </button>
                 </div>
               </div>
 
@@ -709,12 +572,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                 </div>
               </div>
 
-              {(selectedCompat.warnings || []).length > 0 && (
-                <div className="wp-banner wp-banner--warning" style={{ marginBottom: 14, fontSize: '0.78rem' }}>
-                  {selectedCompat.warnings.join(' · ')}
-                </div>
-              )}
-
               {mappingView === 'canvas' ? (
                 <div>
                   {/* Legend */}
@@ -738,7 +595,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                       <span style={{ width: 18, borderTop: '2px dashed #b45309' }} /> converted
                     </span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ width: 18, borderTop: '2px dotted #dc2626' }} /> manual / unsupported
+                      <span style={{ width: 18, borderTop: '2px dotted #dc2626' }} /> unsupported
                     </span>
                   </div>
 
@@ -769,6 +626,8 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                     {draftColumns.map((col, idx) => {
                       const confPct = Math.round((col.confidence ?? 0.95) * 100);
                       const wire = getWireStyle(col.compatibility_status, col.overridden);
+                      const isRowSelected = selectedColIdx === idx;
+                      const toggleRow = () => setSelectedColIdx(isRowSelected ? null : idx);
 
                       return (
                         <div
@@ -781,22 +640,21 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                         >
                           {/* Source column card */}
                           <div
+                            onClick={toggleRow}
                             style={{
-                              border: '1px solid var(--color-border-light)',
+                              border: isRowSelected ? `1.5px solid ${wire.color}` : '1px solid var(--color-border-light)',
                               borderRadius: 10,
                               padding: '8px 12px',
-                              background: '#ffffff',
+                              background: isRowSelected ? '#f8fafc' : '#ffffff',
+                              boxShadow: isRowSelected ? '0 0 0 2px rgba(37,99,235,0.12)' : 'none',
+                              cursor: 'pointer',
+                              transition: 'border-color 0.15s, box-shadow 0.15s, background 0.15s',
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span className="wp-mono" style={{ fontWeight: 600, fontSize: '0.82rem' }}>
                                 {col.name}
                               </span>
-                              {col.pii_detected && (
-                                <StatusPill variant="purple">
-                                  PII{col.suggested_masking ? ` · ${col.suggested_masking}` : ''}
-                                </StatusPill>
-                              )}
                             </div>
                             <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
                               {col.source_type}
@@ -806,12 +664,14 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
 
                           {/* Center wire + confidence pill */}
                           <div
+                            onClick={toggleRow}
                             style={{
                               position: 'relative',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               height: 28,
+                              cursor: 'pointer',
                             }}
                           >
                             <div
@@ -820,7 +680,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                                 left: 0,
                                 right: 0,
                                 top: '50%',
-                                borderTop: `2px ${wire.borderStyle} ${wire.color}`,
+                                borderTop: `${isRowSelected ? '3px' : '2px'} ${wire.borderStyle} ${wire.color}`,
                               }}
                             />
                             <span
@@ -833,21 +693,28 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                                 background: wire.color,
                               }}
                             />
-                            <span
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleRow();
+                              }}
                               style={{
                                 position: 'relative',
                                 zIndex: 1,
                                 padding: '1px 10px',
                                 borderRadius: 999,
                                 border: `1.5px solid ${wire.color}`,
-                                background: '#ffffff',
+                                background: isRowSelected ? wire.color : '#ffffff',
                                 fontSize: '0.72rem',
                                 fontWeight: 600,
-                                color: wire.color,
+                                color: isRowSelected ? '#ffffff' : wire.color,
+                                cursor: 'pointer',
+                                boxShadow: isRowSelected ? '0 0 0 3px rgba(37,99,235,0.16)' : 'none',
                               }}
                             >
                               {confPct}%
-                            </span>
+                            </button>
                             <span
                               style={{
                                 position: 'absolute',
@@ -863,37 +730,34 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
 
                           {/* Target column card */}
                           <div
+                            onClick={toggleRow}
                             style={{
-                              border: '1px solid var(--color-border-light)',
+                              border: isRowSelected ? `1.5px solid ${wire.color}` : '1px solid var(--color-border-light)',
                               borderRadius: 10,
                               padding: '8px 12px',
-                              background: '#ffffff',
+                              background: isRowSelected ? '#f8fafc' : '#ffffff',
+                              boxShadow: isRowSelected ? '0 0 0 2px rgba(37,99,235,0.12)' : 'none',
+                              cursor: 'pointer',
                               display: 'flex',
                               flexDirection: 'column',
-                              gap: 6,
+                              gap: 2,
+                              transition: 'border-color 0.15s, box-shadow 0.15s, background 0.15s',
                             }}
                           >
-                            <input
+                            <div
                               className="wp-mono"
                               style={{
-                                border: '1px solid #e2e8f0',
-                                borderRadius: 6,
-                                outline: 'none',
-                                fontSize: '0.8125rem',
+                                fontSize: '0.82rem',
                                 fontWeight: 600,
-                                background: '#f8fafc',
-                                padding: '3px 8px',
-                                width: '100%',
                                 textDecoration: ((col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type) ? 'line-through' : 'none',
                                 color: ((col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type) ? 'var(--color-text-muted)' : 'inherit',
                               }}
-                              disabled={(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type}
-                              value={col.target_name || ''}
-                              onChange={(e) => updateDraftColumn(idx, { target_name: e.target.value })}
-                            />
+                            >
+                              {col.target_name || ''}
+                            </div>
                             {(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type ? (
                               <div style={{ fontSize: '0.73rem', color: 'var(--color-error)' }}>
-                                no Databricks equivalent
+                                No Databricks Equivalent
                               </div>
                             ) : (
                               <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)' }}>
@@ -906,6 +770,89 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                       );
                     })}
                   </div>
+
+                  {selectedColIdx !== null && draftColumns[selectedColIdx] && (() => {
+                    const selCol = draftColumns[selectedColIdx];
+                    const isUnsup = (selCol.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !selCol.target_type;
+                    const selConf = Math.round((selCol.confidence ?? (isUnsup ? 0 : 0.95)) * 100);
+                    const whyText = selCol.unmapped_reason || selCol.confidence_reason || 'Mapped by AutoMapper AI Agent.';
+                    const decisionText = selCol.overridden
+                      ? 'Overridden manually in mapping editor'
+                      : isUnsup
+                        ? 'Unsupported — excluded from target DDL and execution'
+                        : `Auto-mapped by AutoMapper Agent (confidence ${selConf}%)`;
+                    return (
+                      <div
+                        style={{
+                          position: 'relative',
+                          marginTop: 16,
+                          padding: '14px 40px 14px 16px',
+                          borderRadius: 10,
+                          border: '1px solid var(--color-border-light)',
+                          background: '#f8fafc',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="wp-btn wp-btn--ghost wp-btn--sm"
+                          onClick={() => setSelectedColIdx(null)}
+                          aria-label="Close mapping details"
+                          style={{ position: 'absolute', top: 10, right: 10 }}
+                        >
+                          ✕
+                        </button>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', rowGap: 8, columnGap: 12, fontSize: '0.8125rem', alignItems: 'center' }}>
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Source</span>
+                          <span className="wp-mono">
+                            {migration.source} · {selCol.name} ({selCol.source_type}{selCol.nullable === false ? ' · NOT NULL' : ''})
+                          </span>
+
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Target</span>
+                          <span className="wp-mono" style={{ color: isUnsup ? 'var(--color-error)' : 'inherit' }}>
+                            {migration.destination} · {selCol.target_name} ({selCol.target_type || 'No Databricks Equivalent'})
+                          </span>
+
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Type</span>
+                          <div>
+                            <StatusPill variant={getMigrationStatusVariant(selCol.overridden ? 'Overridden' : selCol.compatibility_status)} dot>
+                              {selCol.overridden ? 'Overridden' : selCol.compatibility_status}
+                            </StatusPill>
+                          </div>
+
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Confidence</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div
+                              style={{
+                                width: 45,
+                                height: 7,
+                                borderRadius: 999,
+                                background: '#e2e8f0',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: `${selConf}%`,
+                                  height: '100%',
+                                  borderRadius: 999,
+                                  background: getWireStyle(selCol.compatibility_status, selCol.overridden).color,
+                                  transition: 'width 0.2s ease',
+                                }}
+                              />
+                            </div>
+                            <span style={{ fontWeight: 700 }}>{selConf}%</span>
+                          </div>
+
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Reason</span>
+                          <span style={{ color: 'var(--color-text-primary)', lineHeight: 1.45 }}>{whyText}</span>
+
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Decision</span>
+                          <span style={{ color: 'var(--color-text-secondary)' }}>{decisionText}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="wp-table-wrap">
@@ -917,7 +864,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                         <th>Target column</th>
                         <th>Target type</th>
                         <th>Confidence</th>
-                        <th>PII</th>
                         <th>Status</th>
                       </tr>
                     </thead>
@@ -928,16 +874,9 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.source_type}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.target_name}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>
-                            {col.target_type || 'no Databricks equivalent'}
+                            {col.target_type || 'No Databricks Equivalent'}
                           </td>
                           <td>{Math.round((col.confidence ?? 0.95) * 100)}%</td>
-                          <td>
-                            {col.pii_detected ? (
-                              <StatusPill variant="purple">{col.suggested_masking || 'PII'}</StatusPill>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
                           <td>
                             <StatusPill variant={getMigrationStatusVariant(col.compatibility_status)} dot>
                               {col.overridden ? 'Overridden' : col.compatibility_status}
@@ -969,14 +908,13 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                   <th>Canonical</th>
                   <th>Target type</th>
                   <th>Confidence</th>
-                  <th>PII / Masking</th>
                   <th>Outcome</th>
                 </tr>
               </thead>
               <tbody>
                 {columnRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: 24, color: 'var(--color-text-muted)' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: 24, color: 'var(--color-text-muted)' }}>
                       No mapped columns found.
                     </td>
                   </tr>
@@ -989,15 +927,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                       <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.canonical_type}</td>
                       <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.target_type}</td>
                       <td>{col.confidence != null ? `${Math.round(col.confidence * 100)}%` : '—'}</td>
-                      <td>
-                        {col.pii_detected ? (
-                          <StatusPill variant="purple" dot>
-                            {col.suggested_masking || 'PII'}
-                          </StatusPill>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
                       <td>
                         <StatusPill variant={getMigrationStatusVariant(col.compatibility_status)} dot>
                           {col.compatibility_status}
@@ -1084,17 +1013,6 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
             </table>
           </div>
         </section>
-      )}
-
-      {showKbModal && activeTemplate && (
-        <DatatypeTemplateDialog
-          template={activeTemplate}
-          sourceType={migration.source}
-          destinationType={migration.destination}
-          onClose={() => setShowKbModal(false)}
-          onSaveChanges={handleSaveTemplateChanges}
-          onSaveAsNew={handleSaveAsNewTemplate}
-        />
       )}
 
       <JourneyFooter

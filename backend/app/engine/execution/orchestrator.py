@@ -480,7 +480,7 @@ class MigrationOrchestrator:
                 "warnings": o.warnings or [],
             }
             for o in objects
-            if o.excluded or o.compatibility_status in {"MANUAL", "SKIPPED"}
+            if o.excluded or (o.compatibility_status or "").upper() in {"MANUAL", "SKIPPED", "UNSUPPORTED"}
         ]
         failed_partitions = [
             {

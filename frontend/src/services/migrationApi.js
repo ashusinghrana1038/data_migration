@@ -119,24 +119,6 @@ export const migrationApi = {
     return res.data;
   },
 
-  async listTemplates(params = {}, options = {}) {
-    const res = await migratorHttp.get('/templates', {
-      params,
-      skipLoader: options.skipLoader,
-    });
-    return res.data;
-  },
-
-  async createTemplate(payload) {
-    const res = await migratorHttp.post('/templates', payload);
-    return res.data;
-  },
-
-  async updateTemplate(templateId, payload) {
-    const res = await migratorHttp.patch(`/templates/${templateId}`, payload);
-    return res.data;
-  },
-
   // 2. Migration Configuration & History
   async createMigration(payload) {
     const res = await migratorHttp.post('/migrations', payload);
@@ -202,11 +184,47 @@ export const migrationApi = {
     return res.data;
   },
 
-  async applyMappingTemplate(migrationId, templateId) {
-    const res = await migratorHttp.post(`/migrations/${migrationId}/mappings/apply-template`, {
-      template_id: templateId || null,
+  streamRecommendMappings(migrationId, { onMessage } = {}) {
+    return new Promise((resolve, reject) => {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}/ws/migrations/${migrationId}/mappings`;
+      const ws = new WebSocket(wsUrl);
+      let settled = false;
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.event === 'mapping_generated') {
+            if (onMessage) onMessage(data);
+          } else if (data.event === 'completed') {
+            settled = true;
+            resolve(data);
+          } else if (data.event === 'error') {
+            settled = true;
+            reject(new Error(data.detail || 'Failed to run AutoMapper.'));
+          }
+        } catch (err) {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('WebSocket connection error while running AutoMapper.'));
+        }
+      };
+
+      ws.onclose = (event) => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(event.reason || 'AutoMapper WebSocket closed unexpectedly.'));
+        }
+      };
     });
-    return res.data;
   },
 
   async getDependencyGraph(migrationId, options = {}) {

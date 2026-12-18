@@ -164,36 +164,14 @@ export function ConfigureWizardPage({
   const [migrateSchema, setMigrateSchema] = useState(migration?.migrate_schema ?? true);
   const [migrateData, setMigrateData] = useState(migration?.migrate_data ?? true);
 
-  // Sub-step 3 state (Mode, templates)
+  // Sub-step 3 state (Mode)
   const [migrationType, setMigrationType] = useState(migration?.migration_type || 'full');
   const [autoPrepare, setAutoPrepare] = useState(false);
-  const [templates, setTemplates] = useState([]);
-  const [templateId, setTemplateId] = useState(migration?.template_id || '');
   const [connTestResult, setConnTestResult] = useState(null);
 
   // AI NL-to-Config assistant
   const [promptInput, setPromptInput] = useState('');
   const [userPromptText, setUserPromptText] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await migrationApi.listTemplates(
-          { source_type: sourceType, destination_type: destType },
-          { skipLoader: true },
-        );
-        if (!cancelled && Array.isArray(res)) {
-          setTemplates(res);
-        }
-      } catch {
-        // ignore if backend offline
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [sourceType, destType, templateId]);
 
   useEffect(() => {
     if (subStep !== 2 || catalogDbs.length > 0 || catalogLoading) return;
@@ -310,7 +288,6 @@ export function ConfigureWizardPage({
       migrate_schema: migrateSchema,
       migrate_data: migrateData,
       cloud_target: cloudTarget,
-      template_id: templateId || null,
       source_connection_id: sourceConnectionId || null,
       destination_connection_id: destinationConnectionId || null,
       auto_prepare: autoPrepare,
@@ -335,7 +312,6 @@ export function ConfigureWizardPage({
     migrateSchema,
     migrateData,
     cloudTarget,
-    templateId,
     sourceConnectionId,
     destinationConnectionId,
     autoPrepare,

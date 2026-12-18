@@ -24,7 +24,6 @@ const MIGRATION_WORKSPACE_ROUTES = new Set([...MIGRATION_NAV.map((item) => item.
 
 const PLATFORM_NAV = [
   { id: 'connectors', label: 'Connectors', icon: 'connections' },
-  { id: 'rules', label: 'Rules library', icon: 'rules' },
   { id: 'health', label: 'Platform health', icon: 'health' },
 ];
 

@@ -28,7 +28,6 @@ import { PlanApprovalPage } from './pages/MigrationWorkspace/PlanApprovalPage';
 import { QuarantinePage } from './pages/MigrationWorkspace/QuarantinePage';
 import { ConnectorsPage } from './pages/PlatformPages/ConnectorsPage';
 import { PlatformHealthPage } from './pages/PlatformPages/PlatformPages';
-import { RulesLibraryPage } from './pages/PlatformPages/RulesLibraryPage';
 import { authService } from './services/authService';
 import { formatApiError, migrationApi } from './services/migrationApi';
 import { ErrorBoundary } from './shared/components/ErrorBoundary';
@@ -543,7 +542,6 @@ function App() {
         <ReportPage key={activeMigration?.id || 'none'} migration={activeMigration} />
       )}
 
-      {route === 'rules' && <RulesLibraryPage pathwaysInfo={pathwaysInfo} />}
       {route === 'connectors' && (
         <ConnectorsPage connectors={connectors} onConnectorsChange={setConnectors} />
       )}

@@ -31,10 +31,10 @@ def test_pathway_convert_code_objects_handles_all_types() -> None:
     assert by_type["function"]["status"] == "Converted"
     assert by_type["function"]["auto_apply"] is True
     assert by_type["procedure"]["kind"] == "NOTEBOOK"
-    assert by_type["procedure"]["status"] == "MANUAL"
+    assert by_type["procedure"]["status"] == "Unsupported"
     assert by_type["stream"]["status"] == "Converted"
     assert "delta.enableChangeDataFeed" in by_type["stream"]["statements"][0]
     assert by_type["task"]["kind"] == "JOB"
-    assert by_type["task"]["status"] == "MANUAL"
-    assert by_type["sequence"]["status"] == "MANUAL"
+    assert by_type["task"]["status"] == "Unsupported"
+    assert by_type["sequence"]["status"] == "Unsupported"
     assert by_type["file_format"]["status"] == "SKIPPED"
