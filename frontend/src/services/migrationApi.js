@@ -186,9 +186,7 @@ export const migrationApi = {
 
   streamRecommendMappings(migrationId, { onMessage } = {}) {
     return new Promise((resolve, reject) => {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws/migrations/${migrationId}/mappings`;
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(buildWsUrl(`/ws/migrations/${migrationId}/mappings`));
       let settled = false;
 
       ws.onmessage = (event) => {
