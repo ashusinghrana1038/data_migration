@@ -1,7 +1,7 @@
 import { InteractionStatus } from '@azure/msal-browser';
 import { useMsal } from '@azure/msal-react';
 import { jwtDecode } from 'jwt-decode';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AWS_CONFIG_TYPE, CLOUD_LLM_ID, CLOUD_LLM_NAME } from '../BaseUrls';
 import { apiRequest, loginRequest } from '../auth/authConfig';
 import loginWithCognito from '../auth/cognitoAuth';
@@ -21,9 +21,39 @@ export function useAuthForm({
   const [statusMessage, setStatusMessage] = useState(initialStatusMessage);
   const [statusType, setStatusType] = useState(initialStatusType);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isCognitoRedirectPendingRef = useRef(false);
+  const cognitoFallbackTimerRef = useRef(null);
 
   const { instance, inProgress } = useMsal();
   const { enqueueSnackbar, showLoader, hideLoader, withLoader } = useUI();
+
+  const clearCognitoRedirectState = useCallback(() => {
+    if (cognitoFallbackTimerRef.current) {
+      clearTimeout(cognitoFallbackTimerRef.current);
+      cognitoFallbackTimerRef.current = null;
+    }
+    if (isCognitoRedirectPendingRef.current) {
+      isCognitoRedirectPendingRef.current = false;
+      hideLoader();
+      setIsSubmitting(false);
+    }
+  }, [hideLoader]);
+
+  useEffect(() => {
+    const handleResumeOrLeave = () => clearCognitoRedirectState();
+    window.addEventListener('pagehide', handleResumeOrLeave);
+    window.addEventListener('pageshow', handleResumeOrLeave);
+    window.addEventListener('popstate', handleResumeOrLeave);
+    return () => {
+      window.removeEventListener('pagehide', handleResumeOrLeave);
+      window.removeEventListener('pageshow', handleResumeOrLeave);
+      window.removeEventListener('popstate', handleResumeOrLeave);
+      if (cognitoFallbackTimerRef.current) {
+        clearTimeout(cognitoFallbackTimerRef.current);
+        cognitoFallbackTimerRef.current = null;
+      }
+    };
+  }, [clearCognitoRedirectState]);
   const {
     setUser,
     setToken,
@@ -144,11 +174,14 @@ export function useAuthForm({
     if (AWS_CONFIG_TYPE) {
       try {
         setIsSubmitting(true);
+        isCognitoRedirectPendingRef.current = true;
         showLoader('Redirecting to AWS Cognito SSO...');
+        cognitoFallbackTimerRef.current = setTimeout(() => {
+          clearCognitoRedirectState();
+        }, 4000);
         loginWithCognito();
       } catch (err) {
-        hideLoader();
-        setIsSubmitting(false);
+        clearCognitoRedirectState();
         const msg = err?.message || 'Unable to launch AWS Cognito SSO.';
         setStatusType('error');
         setStatusMessage(msg);

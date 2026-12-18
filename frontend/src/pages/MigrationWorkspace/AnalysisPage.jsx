@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
+import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
@@ -43,8 +44,9 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   const [draftColumns, setDraftColumns] = useState([]);
   const [hasColEdits, setHasColEdits] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
+  const [isStreamingMappings, setIsStreamingMappings] = useState(false);
 
-  const { enqueueSnackbar } = useUI();
+  const { enqueueSnackbar, showLoader, hideLoader } = useUI();
 
   const migrationId = migration?.id;
 
@@ -198,8 +200,62 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
   };
 
   const handleRecommendMappings = async () => {
+    if (isStreamingMappings) return;
+    let firstMappingReceived = false;
+    setIsStreamingMappings(true);
+    showLoader('Running AutoMapper agent...');
     try {
-      const res = await migrationApi.streamRecommendMappings(migration.id);
+      const res = await migrationApi.streamRecommendMappings(migration.id, {
+        onMessage: (msg) => {
+          if (msg?.event !== 'mapping_generated') return;
+          const streamedTable = {
+            id: msg.id || `ws:${msg.source_fqn}`,
+            object_type: msg.object_type || 'table',
+            source_fqn: msg.source_fqn,
+            target_fqn: msg.target_fqn,
+            row_count: msg.row_count ?? msg.target_schema?.row_count ?? null,
+            size_bytes: msg.size_bytes ?? null,
+            size_human: msg.size_human ?? null,
+            size_class: msg.size_class ?? null,
+            target_schema: msg.target_schema || {
+              columns: (msg.columns || []).map((c) => ({
+                ...c,
+                confidence_reason: c.confidence_reason ?? c.reasoning,
+              })),
+              confidence: msg.confidence,
+              table_reasoning: msg.table_reasoning,
+            },
+            compatibility_status: msg.compatibility_status,
+            warnings: msg.warnings || [],
+            excluded: Boolean(msg.excluded),
+          };
+
+          if (!firstMappingReceived) {
+            firstMappingReceived = true;
+            hideLoader();
+            setCompatObjects((prev) => [
+              ...prev.filter((o) => o.object_type !== 'table'),
+              streamedTable,
+            ]);
+            setSelectedCompatId(streamedTable.id);
+            setDqTable((prev) => prev || streamedTable.source_fqn);
+          } else {
+            setCompatObjects((prev) => {
+              const idx = prev.findIndex(
+                (o) =>
+                  o.object_type === 'table' &&
+                  (o.id === streamedTable.id || o.source_fqn === streamedTable.source_fqn),
+              );
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = streamedTable;
+                return next;
+              }
+              return [...prev, streamedTable];
+            });
+          }
+        },
+      });
       await loadAnalysis();
       if (onRefresh) await onRefresh();
       enqueueSnackbar(
@@ -208,6 +264,11 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
       );
     } catch (err) {
       enqueueSnackbar(formatApiError(err, 'Failed to run AutoMapper.'), { variant: 'error' });
+    } finally {
+      if (!firstMappingReceived) {
+        hideLoader();
+      }
+      setIsStreamingMappings(false);
     }
   };
 
@@ -289,8 +350,17 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
           </p>
         </div>
         <div className="wp-header-actions">
-          <button type="button" className="wp-btn wp-btn--secondary" onClick={handleRecommendMappings}>
-            {tableObjects.length > 0 ? 'Re-run AutoMapper' : 'Run AutoMapper'}
+          <button
+            type="button"
+            className="wp-btn wp-btn--secondary"
+            disabled={isStreamingMappings}
+            onClick={handleRecommendMappings}
+          >
+            {isStreamingMappings
+              ? 'Running AutoMapper...'
+              : tableObjects.length > 0
+                ? 'Re-run AutoMapper'
+                : 'Run AutoMapper'}
           </button>
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => onNavigate('quality')}>
             Continue to Data Quality Rules
@@ -323,8 +393,13 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
               AutoMapper maps source tables and columns, and prepares views, procedures, and functions for deployment.
             </p>
           </div>
-          <button type="button" className="wp-btn wp-btn--primary" onClick={handleRecommendMappings}>
-            Run AutoMapper
+          <button
+            type="button"
+            className="wp-btn wp-btn--primary"
+            disabled={isStreamingMappings}
+            onClick={handleRecommendMappings}
+          >
+            {isStreamingMappings ? 'Running AutoMapper...' : 'Run AutoMapper'}
           </button>
         </section>
       )}
@@ -372,7 +447,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
               className="wp-card-header"
               style={{ padding: '14px 20px', marginBottom: 0, flexWrap: 'wrap', gap: 12 }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'}}>
                 <h2 className="wp-card-title" style={{ margin: 0 }}>Tables</h2>
                 <input
                   className="wp-input"
@@ -384,6 +459,12 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                 <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
                   {filteredTables.length} of {tableObjects.length}
                 </span>
+                {isStreamingMappings && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: 'var(--color-brand-primary)', fontWeight: 500 }}>
+                    <BouncingLoader size="sm" label="Streaming mappings" />
+                    Generating mappings…
+                  </span>
+                )}
               </div>
             </div>
             <div className="wp-table-wrap">
@@ -815,7 +896,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
 
                           <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Type</span>
                           <div>
-                            <StatusPill variant={getMigrationStatusVariant(selCol.overridden ? 'Overridden' : selCol.compatibility_status)} dot>
+                            <StatusPill variant={getMigrationStatusVariant(selCol.overridden ? 'Overridden' : selCol.compatibility_status)} >
                               {selCol.overridden ? 'Overridden' : selCol.compatibility_status}
                             </StatusPill>
                           </div>

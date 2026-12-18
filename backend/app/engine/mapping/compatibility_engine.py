@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -89,6 +90,7 @@ class CompatibilityEngine:
             )
 
             obj = CanonicalObject(
+                id=str(uuid.uuid4()),
                 migration_id=migration.id,
                 object_type="table",
                 source_fqn=src_fqn,

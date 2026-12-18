@@ -26,7 +26,7 @@ export function getRequestLoadingMessage(config) {
   }
   if (url.includes('/pathways')) return 'Loading connector pathways...';
   if (url.includes('/connections/test')) return 'Testing migration connections...';
-  if (url.includes('/discovery')) return 'Running metadata discovery...';
+  if (url.includes('/discovery')) return 'Running discovery...';
   if (url.includes('/catalog')) return 'Browsing source catalog...';
   if (url.includes('/mappings')) {
     return method === 'get' ? 'Loading table mappings...' : 'Generating table mappings...';

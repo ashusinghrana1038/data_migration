@@ -6,6 +6,7 @@ import asyncio
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from backend.app.api.routes_mappings import _human_bytes, _size_class
 from backend.app.db.models import CanonicalObject, DiscoverySnapshot, Migration
 from backend.app.db.session import get_session_factory
 from backend.app.engine.mapping.compatibility_engine import CompatibilityEngine
@@ -25,13 +26,23 @@ async def stream_automapper_mappings(websocket: WebSocket, migration_id: str) ->
         if obj.object_type != "table":
             return
         target_schema = obj.target_schema or {}
+        source_schema = obj.source_schema or {}
+        size_bytes = int(source_schema.get("size_bytes", 0) or 0)
         cols = target_schema.get("columns", [])
         payload = {
             "event": "mapping_generated",
+            "id": obj.id,
             "migration_id": migration_id,
             "object_type": obj.object_type,
             "source_fqn": obj.source_fqn,
             "target_fqn": obj.target_fqn,
+            "row_count": source_schema.get("row_count", 0),
+            "size_bytes": size_bytes,
+            "size_human": _human_bytes(size_bytes),
+            "size_class": _size_class(size_bytes),
+            "target_schema": target_schema,
+            "warnings": obj.warnings or [],
+            "excluded": bool(obj.excluded),
             "compatibility_status": obj.compatibility_status,
             "confidence": target_schema.get("confidence"),
             "table_reasoning": target_schema.get("table_reasoning"),

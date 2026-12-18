@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AWS_CONFIG_TYPE } from '../../BaseUrls';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
+import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { Icon } from '../../shared/components/Icons';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { formatSystemName } from '../../utils/migrationMapper';
@@ -705,7 +706,7 @@ export function ConfigureWizardPage({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h2 className="wp-card-title" style={{ margin: 0 }}>Database, schemas & tables</h2>
               {catalogLoading && (
-                <span className="wp-inline-spinner" role="status" aria-label="Loading catalog" />
+                <BouncingLoader size="sm" label="Loading catalog" />
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -751,7 +752,7 @@ export function ConfigureWizardPage({
                     onChange={(e) => setSchemasInput(e.target.value)}
                   />
                   {schemasLoading && (
-                    <span className="wp-inline-spinner" role="status" aria-label="Loading schemas" />
+                    <BouncingLoader size="sm" label="Loading schemas" />
                   )}
                 </div>
                 {catalogSchemas.length > 0 && (
