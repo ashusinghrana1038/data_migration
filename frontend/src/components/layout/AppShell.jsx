@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { BsTextIndentLeft, BsTextIndentRight } from 'react-icons/bs';
 import { AWS_CONFIG_TYPE, CLOUD_LABEL } from '../../BaseUrls';
+import { useUI } from '../../hooks/useUI';
+import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { BrandLogo } from '../../shared/components/BrandLogo';
 import { Icon } from '../../shared/components/Icons';
 import { StatusPill } from '../../shared/components/StatusPill';
@@ -46,6 +48,9 @@ export function AppShell({
   const [searchQuery, setSearchQuery] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
+  const { isLoading, loaderMessage, registerScopedLoader } = useUI();
+
+  useEffect(() => registerScopedLoader(), [registerScopedLoader]);
 
   useEffect(() => {
     if (!userMenuOpen) return undefined;
@@ -350,7 +355,20 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="app-content">{children}</main>
+        <div className="app-content-stage">
+          <main className="app-content">{children}</main>
+          {isLoading && (
+            <div className="app-content-loader" role="status" aria-live="polite" aria-label="Loading">
+              <div className="app-content-loader__viewport">
+                <div className="wp-fullscreen-loader__card">
+                  <BouncingLoader />
+                  <div className="wp-fullscreen-loader__text">{loaderMessage}</div>
+                  <div className="wp-fullscreen-loader__sub">Please wait while the request completes…</div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

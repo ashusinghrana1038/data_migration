@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
+import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { DependencyGraphView } from './DependencyGraphView';
@@ -29,8 +30,9 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
   const [objectSearch, setObjectSearch] = useState('');
   const [expandedObjFqn, setExpandedObjFqn] = useState('');
   const [discoveryLogs, setDiscoveryLogs] = useState([]);
+  const [isLoadingInitial, setIsLoadingInitial] = useState(true);
   const [isDiscovering, setIsDiscovering] = useState(false);
-  const { enqueueSnackbar } = useUI();
+  const { enqueueSnackbar, withLoader } = useUI();
 
   const migrationId = migration?.id;
 
@@ -53,6 +55,8 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
       }
     } catch {
       setSnapshots([]);
+    } finally {
+      setIsLoadingInitial(false);
     }
   }, [migrationId]);
 
@@ -127,12 +131,15 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
     rawTables.find((t) => getTableKey(t) === selectedTableKey) || rawTables[0] || null;
 
   const handleTriggerDiscovery = async () => {
+    if (isDiscovering) return;
     setIsDiscovering(true);
     try {
-      const res = await migrationApi.triggerDiscovery(migration.id);
-      enqueueSnackbar(res.message || 'Discovery completed.', { variant: 'success' });
-      await loadDiscovery();
-      if (onRefresh) await onRefresh();
+      await withLoader(async () => {
+        const res = await migrationApi.triggerDiscovery(migration.id);
+        enqueueSnackbar(res.message || 'Discovery completed.', { variant: 'success' });
+        await loadDiscovery();
+        if (onRefresh) await onRefresh();
+      }, 'Running discovery...');
     } catch (err) {
       enqueueSnackbar(formatApiError(err, 'Discovery failed.'), { variant: 'error' });
     } finally {
@@ -233,9 +240,16 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
                       : 'Not captured yet'}
                   </p>
                 </div>
-                <StatusPill variant={sourceSnap ? 'success' : 'neutral'} dot>
-                  {sourceSnap ? 'Captured' : 'Pending'}
-                </StatusPill>
+                {isDiscovering ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <BouncingLoader size="sm" label="Running discovery" />
+                    <StatusPill variant="info">Discovering</StatusPill>
+                  </span>
+                ) : (
+                  <StatusPill variant={sourceSnap ? 'success' : 'neutral'} dot>
+                    {sourceSnap ? 'Captured' : 'Pending'}
+                  </StatusPill>
+                )}
               </div>
               <div style={{ fontSize: '0.8125rem', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -269,7 +283,12 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
                 Export JSON
               </button>
             </div>
-            {snapshots.length === 0 ? (
+            {isLoadingInitial && snapshots.length === 0 ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8375rem', color: 'var(--color-text-muted)' }}>
+                <BouncingLoader size="sm" label="Loading discovery snapshots" />
+                <span>Loading discovery snapshots…</span>
+              </div>
+            ) : snapshots.length === 0 ? (
               <p style={{ fontSize: '0.8375rem', color: 'var(--color-text-muted)' }}>
                 No discovery snapshot found yet. Click <strong>Run discovery</strong> above.
               </p>
@@ -284,8 +303,15 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
             <div className="wp-card-header">
               <div>
                 <h2 className="wp-card-title">Discovery logs</h2>
-                <p className="wp-card-subtitle">
-                  {isDiscovering ? 'Streaming live discovery progress...' : `${discoveryLogs.length} discovery log entries`}
+                <p className="wp-card-subtitle" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {isDiscovering ? (
+                    <>
+                      <BouncingLoader size="sm" label="Streaming discovery progress" />
+                      <span>Streaming live discovery progress...</span>
+                    </>
+                  ) : (
+                    `${discoveryLogs.length} discovery log entries`
+                  )}
                 </p>
               </div>
               <button type="button" className="wp-btn wp-btn--secondary wp-btn--sm" onClick={loadDiscovery}>

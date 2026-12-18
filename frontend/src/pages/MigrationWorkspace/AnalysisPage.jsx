@@ -203,7 +203,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
     if (isStreamingMappings) return;
     let firstMappingReceived = false;
     setIsStreamingMappings(true);
-    showLoader('Running AutoMapper AI agent...');
+    showLoader('Running AutoMapper agent...');
     try {
       const res = await migrationApi.streamRecommendMappings(migration.id, {
         onMessage: (msg) => {
@@ -447,7 +447,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
               className="wp-card-header"
               style={{ padding: '14px 20px', marginBottom: 0, flexWrap: 'wrap', gap: 12 }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'}}>
                 <h2 className="wp-card-title" style={{ margin: 0 }}>Tables</h2>
                 <input
                   className="wp-input"
@@ -462,7 +462,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                 {isStreamingMappings && (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: 'var(--color-brand-primary)', fontWeight: 500 }}>
                     <BouncingLoader size="sm" label="Streaming mappings" />
-                    Streaming mappings…
+                    Generating mappings…
                   </span>
                 )}
               </div>

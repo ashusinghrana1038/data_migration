@@ -10,6 +10,7 @@ export function UIProvider({ children }) {
   const [loaderMessage, setLoaderMessage] = useState('Processing request...');
   const [apiLoaderCount, setApiLoaderCount] = useState(0);
   const [apiLoaderMessage, setApiLoaderMessage] = useState('Loading data...');
+  const [scopedLoaderCount, setScopedLoaderCount] = useState(0);
   const nextIdRef = useRef(1);
   const timersRef = useRef(new Map());
 
@@ -83,6 +84,13 @@ export function UIProvider({ children }) {
     [showLoader, hideLoader],
   );
 
+  const registerScopedLoader = useCallback(() => {
+    setScopedLoaderCount((c) => c + 1);
+    return () => {
+      setScopedLoaderCount((c) => Math.max(0, c - 1));
+    };
+  }, []);
+
   const isLoading = manualLoaderCount > 0 || apiLoaderCount > 0;
   const visibleLoaderMessage = manualLoaderCount > 0 ? loaderMessage : apiLoaderMessage;
 
@@ -93,9 +101,20 @@ export function UIProvider({ children }) {
       showLoader,
       hideLoader,
       withLoader,
+      registerScopedLoader,
       isLoading,
+      loaderMessage: visibleLoaderMessage,
     }),
-    [enqueueSnackbar, dismissSnackbar, showLoader, hideLoader, withLoader, isLoading],
+    [
+      enqueueSnackbar,
+      dismissSnackbar,
+      showLoader,
+      hideLoader,
+      withLoader,
+      registerScopedLoader,
+      isLoading,
+      visibleLoaderMessage,
+    ],
   );
 
   return (
@@ -122,8 +141,8 @@ export function UIProvider({ children }) {
         ))}
       </div>
 
-      {/* Full-screen blocking loader */}
-      {isLoading && (
+      {/* Full-screen blocking loader when no AppShell content area is active (e.g. login) */}
+      {isLoading && scopedLoaderCount === 0 && (
         <div
           className="wp-fullscreen-loader"
           role="dialog"
