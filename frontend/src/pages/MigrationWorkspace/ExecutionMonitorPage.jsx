@@ -332,7 +332,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                     {totalIssues}
                   </div>
                   <div className="wp-kpi-sub">
-                    {tablesFailed} failed · {blockedObjects} unsupported/manual
+                    {tablesFailed} failed · {blockedObjects} unsupported
                   </div>
                 </div>
               </div>
@@ -568,7 +568,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                       return {
                         fqn: o.source_fqn,
                         type: o.object_type,
-                        label: o.excluded ? 'Excluded' : statusUpper === 'MANUAL' ? 'Manual' : statusUpper === 'UNSUPPORTED' ? 'Unsupported' : o.compatibility_status,
+                        label: o.excluded ? 'Excluded' : statusUpper === 'MANUAL' || statusUpper === 'UNSUPPORTED' ? 'Unsupported' : o.compatibility_status,
                       };
                     })
                     .filter((c) => !q || c.fqn.toLowerCase().includes(q));
@@ -643,7 +643,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <div>
                               <strong style={{ fontSize: '0.85rem' }}>Not in a wave</strong>
-                              <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Unsupported / Manual</div>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Unsupported</div>
                             </div>
                             <StatusPill variant="error" dot>{manualOrBlocked.length}</StatusPill>
                           </div>

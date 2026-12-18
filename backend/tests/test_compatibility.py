@@ -2,31 +2,59 @@
 
 from __future__ import annotations
 
+import json
+
 from backend.app.db.models import CanonicalObject
-from backend.app.engine.mapping.compatibility_engine import map_column_type
+from backend.app.engine.mapping.automapper.response_parser import parse_agent_table_response
 from backend.app.engine.mapping.dependency_graph import build_dependency_graph, topological_sort_objects
 from backend.app.pathways.registry import get_pathway_registry
 
 
-def test_snowflake_to_databricks_type_mapping() -> None:
-    pathway = get_pathway_registry().get("snowflake", "databricks")
-    mappings = pathway.load_type_mappings()
-
-    canon, tgt, status, _ = map_column_type("NUMBER(18,2)", mappings)
-    assert canon == "DECIMAL"
-    assert tgt == "DECIMAL(18,2)"
-    assert status == "Converted"
-
-    canon_v, tgt_v, status_v, _ = map_column_type("VARIANT", mappings)
-    assert canon_v == "JSON"
-    assert tgt_v == "VARIANT"
-    assert status_v == "Exact"
-
-    for unsupported_type in ("VECTOR", "GEOGRAPHY", "GEOMETRY", "EXOTIC_CUSTOM_TYPE"):
-        _, tgt_u, status_u, warnings_u = map_column_type(unsupported_type, mappings)
-        assert tgt_u is None
-        assert status_u == "Unsupported"
-        assert warnings_u
+def test_automapper_response_parser_handles_mapped_and_unsupported() -> None:
+    src_cols = [
+        {"name": "AMOUNT", "data_type": "NUMBER(18,2)", "nullable": False},
+        {"name": "EMBEDDING", "data_type": "VECTOR", "nullable": True},
+    ]
+    agent_json = json.dumps(
+        {
+            "table_reasoning": "Standard mapping with unsupported VECTOR column.",
+            "columns": [
+                {
+                    "source_column": "AMOUNT",
+                    "target_column": "amount",
+                    "target_type": "DECIMAL(18,2)",
+                    "canonical_type": "DECIMAL",
+                    "compatibility_status": "Converted",
+                    "confidence": 0.98,
+                    "reasoning": "Precision and scale preserved as DECIMAL(18,2).",
+                    "unmapped_reason": None,
+                    "pii_detected": False,
+                    "suggested_masking": None,
+                },
+                {
+                    "source_column": "EMBEDDING",
+                    "target_column": "embedding",
+                    "target_type": None,
+                    "canonical_type": "VECTOR",
+                    "compatibility_status": "Unsupported",
+                    "confidence": 0.0,
+                    "reasoning": "No native Databricks Delta equivalent for VECTOR.",
+                    "unmapped_reason": "No native Databricks Delta equivalent for VECTOR.",
+                    "pii_detected": False,
+                    "suggested_masking": None,
+                },
+            ],
+        }
+    )
+    cols, tbl_reason = parse_agent_table_response(agent_json, src_cols)
+    assert "unsupported" in (tbl_reason or "").lower()
+    assert cols[0]["target_type"] == "DECIMAL(18,2)"
+    assert cols[0]["compatibility_status"] == "Converted"
+    assert cols[0]["confidence"] == 0.98
+    assert cols[1]["target_type"] is None
+    assert cols[1]["compatibility_status"] == "Unsupported"
+    assert cols[1]["confidence"] == 0.0
+    assert cols[1]["unmapped_reason"]
 
 
 def test_sqlglot_view_translation() -> None:

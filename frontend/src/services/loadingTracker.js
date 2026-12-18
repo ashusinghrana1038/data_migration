@@ -45,9 +45,6 @@ export function getRequestLoadingMessage(config) {
   if (url.includes('/execute')) return 'Starting migration execution...';
   if (url.includes('/validation')) return 'Running migration validation...';
   if (url.includes('/report')) return 'Loading migration report...';
-  if (url.includes('/templates')) {
-    return method === 'get' ? 'Loading templates...' : 'Saving template...';
-  }
   if (/\/migrations\/?$/.test(url)) {
     if (method === 'post') return 'Creating migration...';
     if (method === 'delete') return 'Deleting migration...';

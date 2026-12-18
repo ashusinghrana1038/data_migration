@@ -5,7 +5,6 @@ import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { mapBackendMigrationToUi } from '../../utils/migrationMapper';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
-import { LuRefreshCw } from 'react-icons/lu';
 
 export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
   const [freshMigration, setFreshMigration] = useState(null);
@@ -146,7 +145,12 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
         </div>
         <div className="wp-header-actions">
           <button type="button" className="wp-btn wp-btn--secondary" onClick={loadAllDetails}>
-            <LuRefreshCw size={16} aria-hidden="true" focusable="false" />
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+              <path d="M16 16h5v5" />
+            </svg>
           </button>
           {['RUNNING', 'APPROVED', 'PLANNING'].includes(active.lifecycle) && (
             <button type="button" className="wp-btn wp-btn--danger" onClick={handleCancel}>

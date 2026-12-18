@@ -12,11 +12,11 @@ from backend.app.api import (
     routes_connectors,
     routes_discovery,
     routes_execution,
-    routes_knowledge_base,
     routes_migrations,
     routes_plans,
     routes_quality,
     routes_reports,
+    ws_mappings,
     ws_progress,
 )
 from backend.app.config import get_settings
@@ -72,12 +72,12 @@ def create_app() -> FastAPI:
     app.include_router(routes_migrations.router, prefix=prefix)
     app.include_router(routes_discovery.router, prefix=prefix)
     app.include_router(routes_discovery.catalog_router, prefix=prefix)
-    app.include_router(routes_knowledge_base.router, prefix=prefix)
     app.include_router(routes_plans.router, prefix=prefix)
     app.include_router(routes_execution.router, prefix=prefix)
     app.include_router(routes_reports.router, prefix=prefix)
     app.include_router(routes_quality.router, prefix=prefix)
     app.include_router(ws_progress.router)
+    app.include_router(ws_mappings.router)
 
     return app
 

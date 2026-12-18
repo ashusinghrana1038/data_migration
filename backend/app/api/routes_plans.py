@@ -53,19 +53,40 @@ def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict | 
 
     canonical = db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration_id).all()
     risks: list[dict] = []
+    excluded_objects: list[dict] = []
     for o in canonical:
         if o.excluded:
-            continue
-        if (o.compatibility_status or "").upper() == "UNSUPPORTED":
-            risks.append(
+            excluded_objects.append(
                 {
-                    "level": "BLOCKER",
-                    "category": "UNSUPPORTED_TYPE",
-                    "object": o.source_fqn,
-                    "message": "; ".join(o.warnings or []) or f"{o.object_type.upper()} contains unsupported column types.",
-                    "mitigation": "Override unsupported column type in Mappings or exclude this object.",
+                    "object_type": o.object_type,
+                    "source_fqn": o.source_fqn,
+                    "target_fqn": o.target_fqn,
+                    "compatibility_status": o.compatibility_status,
                 }
             )
+            continue
+        if (o.compatibility_status or "").upper() == "UNSUPPORTED":
+            if o.object_type == "table":
+                risks.append(
+                    {
+                        "level": "BLOCKER",
+                        "category": "UNSUPPORTED_TYPE",
+                        "object": o.source_fqn,
+                        "message": "; ".join(o.warnings or []) or f"{o.object_type.upper()} contains unsupported column types.",
+                        "mitigation": "Exclude this table in Mappings before execution.",
+                    }
+                )
+            else:
+                level = "HIGH" if o.object_type in {"procedure", "function"} else "MEDIUM"
+                risks.append(
+                    {
+                        "level": level,
+                        "category": f"UNSUPPORTED_{o.object_type.upper()}",
+                        "object": o.source_fqn,
+                        "message": "; ".join(o.warnings or []) or f"{o.object_type.upper()} is not migrated automatically.",
+                        "mitigation": "Review and convert manually in Databricks.",
+                    }
+                )
         elif o.compatibility_status == "MANUAL":
             level = "HIGH" if o.object_type in {"procedure", "function", "table"} else "MEDIUM"
             risks.append(
@@ -99,6 +120,7 @@ def get_latest_plan(migration_id: str, db: Session = Depends(get_db)) -> dict | 
         "execution_steps": plan.execution_steps,
         "partition_strategies": plan.partition_strategies,
         "risks": risks,
+        "excluded_objects": excluded_objects,
         "blockers_count": blockers_count,
         "summary": {
             "total_source_bytes": total_source_bytes,
