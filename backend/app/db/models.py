@@ -147,7 +147,7 @@ class CanonicalObject(Base):
 
 
 class MigrationPlan(Base):
-    """Step 4 versioned, immutable execution plan."""
+    """Step 5 versioned, immutable execution plan."""
 
     __tablename__ = "migration_plans"
     __table_args__ = (UniqueConstraint("migration_id", "version", name="uq_plan_migration_version"),)
@@ -168,7 +168,7 @@ class MigrationPlan(Base):
 
 
 class PartitionManifest(Base):
-    """Steps 6–8 partition-level manifest ledger for idempotent retries."""
+    """Step 6 partition-level manifest ledger for idempotent retries."""
 
     __tablename__ = "partition_manifests"
     __table_args__ = (
@@ -200,7 +200,7 @@ class PartitionManifest(Base):
 
 
 class ValidationResult(Base):
-    """Step 10 deterministic validation and reconciliation evidence."""
+    """Step 8 deterministic validation and reconciliation evidence."""
 
     __tablename__ = "validation_results"
 
@@ -220,7 +220,7 @@ class ValidationResult(Base):
 
 
 class ExecutionLog(Base):
-    """Step 11 audit trail and structured execution logs."""
+    """Step 9 audit trail and structured execution logs."""
 
     __tablename__ = "execution_logs"
 

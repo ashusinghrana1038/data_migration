@@ -13,10 +13,8 @@ from backend.app.connectors.base import (
 from backend.app.connectors.databricks.capabilities import DATABRICKS_CAPABILITIES
 from backend.app.connectors.databricks.loader import build_copy_into_delta_sql
 from backend.app.connectors.databricks.metadata_queries import (
-    add_primary_key_sql,
     create_schema_sql,
     create_table_sql,
-    create_view_sql,
 )
 from backend.app.core.exceptions import ConnectorError
 from backend.app.core.security import resolve_secret_reference
@@ -98,25 +96,6 @@ class DatabricksDestinationConnector(DestinationConnector):
                 except (TypeError, ValueError):
                     pass
         return LoadResult(table_fqn=target_fqn, loaded_rows=total_loaded, loaded_files=staging_uris)
-
-    def apply_metadata(self, deferred_objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        outcomes: list[dict[str, Any]] = []
-        for obj in deferred_objects:
-            obj_type = obj.get("object_type")
-            target_fqn = obj["target_fqn"]
-            if obj_type == "view" and obj.get("translated_sql"):
-                self._execute_sql(create_view_sql(target_fqn, obj["translated_sql"]))
-                outcomes.append({"target_fqn": target_fqn, "status": "APPLIED"})
-            elif obj_type == "constraint" and obj.get("columns"):
-                self._execute_sql(
-                    add_primary_key_sql(target_fqn, obj["name"], obj["columns"])
-                )
-                outcomes.append({"target_fqn": target_fqn, "status": "APPLIED"})
-            elif obj.get("statements"):
-                for stmt in obj["statements"]:
-                    self._execute_sql(stmt)
-                outcomes.append({"target_fqn": target_fqn, "status": "APPLIED"})
-        return outcomes
 
     def compute_validation_metrics(
         self, table_fqn: str, checks: list[str], columns: list[dict[str, Any]] | None = None

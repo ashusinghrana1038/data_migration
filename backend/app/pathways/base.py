@@ -37,12 +37,6 @@ class PathwayProfile(ABC):
     def pathway_id(self) -> str:
         return f"{self.source_type}_to_{self.destination_type}"
 
-    def load_type_mappings(self) -> dict[str, Any]:
-        path: Path = (
-            PROJECT_ROOT / "backend" / "app" / "engine" / "mapping" / "templates" / self.mapping_filename
-        )
-        return load_yaml(path).get("type_mappings", {})
-
     @abstractmethod
     def choose_execution_strategy(
         self, row_count: int, size_bytes: int, defaults: dict[str, Any]

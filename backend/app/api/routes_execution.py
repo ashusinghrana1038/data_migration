@@ -1,4 +1,4 @@
-"""Steps 5–9: Execution, status, partition manifests, retry, and logs endpoints."""
+"""Step 6: Execution, status, partition manifests, retry, and logs endpoints."""
 
 from __future__ import annotations
 

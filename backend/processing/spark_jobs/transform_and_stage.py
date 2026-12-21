@@ -14,10 +14,8 @@ logging.getLogger("py4j.java_gateway").setLevel(logging.WARNING)
 log = logging.getLogger("dep_migrator_spark")
 
 
-def apply_column_transforms(
-    df: Any, column_mappings: list[dict[str, Any]], masking_rules: dict[str, str]
-) -> Any:
-    """Normalize column casing, apply target type casts and optional SHA-256 masking in PySpark."""
+def apply_column_transforms(df: Any, column_mappings: list[dict[str, Any]]) -> Any:
+    """Normalize column casing and apply target type casts in PySpark."""
     from pyspark.sql import functions as F
 
     df = df.toDF(*[c.lower() for c in df.columns])
@@ -27,12 +25,6 @@ def apply_column_transforms(
         target_type = col_spec.get("target_type")
         if col_name in df.columns and target_type:
             df = df.withColumn(col_name, F.col(col_name).cast(target_type))
-        if col_name in masking_rules and col_name in df.columns:
-            rule = masking_rules[col_name]
-            if rule == "hash":
-                df = df.withColumn(col_name, F.sha2(F.col(col_name).cast("string"), 256))
-            elif rule == "redact":
-                df = df.withColumn(col_name, F.lit("***REDACTED***"))
     return df
 
 
@@ -74,7 +66,6 @@ def run_transform_and_stage(
     input_uris: list[str],
     target_table_fqn: str,
     column_mappings: list[dict[str, Any]],
-    masking_rules: dict[str, str] | None = None,
     staging_uri: str | None = None,
     write_delta: bool = True,
     overwrite: bool = False,
@@ -84,7 +75,7 @@ def run_transform_and_stage(
     """Read staged Parquet files, apply DQ/quarantine, write staging/Delta, and log progress."""
     log.info("Reading %d staged Parquet file(s) for %s: %s", len(input_uris), target_table_fqn, input_uris)
     df = spark.read.parquet(*input_uris)
-    transformed = apply_column_transforms(df, column_mappings, {})
+    transformed = apply_column_transforms(df, column_mappings)
     rows_read = transformed.count()
     good_df, bad_df = apply_quality_rules(transformed, dq_rules or [])
     good_rows = good_df.count() if bad_df is not None else rows_read
@@ -150,16 +141,49 @@ def main() -> None:
             input_uris=item["staging_uris"],
             target_table_fqn=item["target_fqn"],
             column_mappings=item.get("column_mappings", []),
-            masking_rules=item.get("masking_rules", {}),
             staging_uri=item.get("transformed_staging_uri"),
             write_delta=write_delta,
             overwrite=bool(item.get("overwrite", False)),
         )
         results.append(res)
 
+    metadata_results = []
+    for meta in manifest.get("deferred_metadata", []):
+        stmts = meta.get("statements") or []
+        target_fqn = meta.get("target_fqn") or meta.get("source_fqn")
+        obj_type = meta.get("object_type", "object")
+        try:
+            for stmt in stmts:
+                if stmt and stmt.strip():
+                    spark.sql(stmt)
+            log.info("Applied %s metadata: %s", obj_type, target_fqn)
+            metadata_results.append(
+                {
+                    "object_type": obj_type,
+                    "source_fqn": meta.get("source_fqn"),
+                    "target_fqn": target_fqn,
+                    "status": "SUCCEEDED",
+                }
+            )
+        except Exception as exc:
+            log.error("Failed metadata %s (%s): %s", target_fqn, obj_type, exc)
+            metadata_results.append(
+                {
+                    "object_type": obj_type,
+                    "source_fqn": meta.get("source_fqn"),
+                    "target_fqn": target_fqn,
+                    "status": "FAILED",
+                    "error": str(exc),
+                }
+            )
+
     out_path = Path(args.results_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    summary = {"migration_id": manifest.get("migration_id"), "results": results}
+    summary = {
+        "migration_id": manifest.get("migration_id"),
+        "results": results,
+        "metadata_results": metadata_results,
+    }
     out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     log.info("Spark batch completed. Results written to %s", args.results_path)
 
