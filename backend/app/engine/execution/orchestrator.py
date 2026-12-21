@@ -1,4 +1,4 @@
-"""Steps 5–11: Pathway-agnostic Migration Orchestrator with partition-level recovery."""
+"""Steps 6–9: Pathway-agnostic Migration Orchestrator with partition-level recovery."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.app.connectors.base import PartitionSpec, TableMetadata
+from backend.app.connectors.databricks.metadata_queries import add_primary_key_sql, create_view_sql
 from backend.app.connectors.registry import ConnectorRegistry, get_connector_registry
 from backend.app.core.exceptions import ConflictError
 from backend.app.db.models import (
@@ -27,7 +28,7 @@ from backend.app.engine.validation.validator import ValidationEngine
 
 
 class MigrationOrchestrator:
-    """Executes an approved MigrationPlan deterministically across Steps 5–11."""
+    """Executes an approved MigrationPlan deterministically across Steps 6–9."""
 
     def __init__(
         self,
@@ -92,9 +93,9 @@ class MigrationOrchestrator:
             src.connect(migration.source_config, adapters.secrets)
             dst.connect(migration.destination_config, adapters.secrets)
 
-            # Step 5: Target Preparation (skip if retrying failed partitions only)
+            # Step 6a: Target Preparation (skip if retrying failed partitions only)
             if migration.migrate_schema and not retry_only:
-                migration.current_step = 5
+                migration.current_step = 6
                 db.commit()
                 prep_payload = [
                     {
@@ -107,66 +108,56 @@ class MigrationOrchestrator:
                     if o.object_type in {"schema", "table"}
                 ]
                 created = dst.create_target_objects(prep_payload)
-                self._log(db, migration.id, 5, "INFO", f"Prepared {len(created)} target objects.")
+                self._log(db, migration.id, 6, "INFO", f"Prepared {len(created)} target objects.")
 
-            # Steps 6–8: Partitioned Extraction, Staging & Loading
+            deferred_metadata = (
+                self._build_deferred_metadata(migration, ordered, db)
+                if migration.migrate_schema
+                else []
+            )
+
+            # Step 6b: Partitioned Extraction, Staging, Databricks Spark Load & Metadata Apply
             if migration.migrate_data:
                 self._ensure_partition_manifests(migration, plan, ordered, db)
                 self._execute_data_movement(
-                    migration, plan, ordered, src, dst, adapters, db, allowed_tables=allowed_tables
+                    migration,
+                    plan,
+                    ordered,
+                    src,
+                    dst,
+                    adapters,
+                    db,
+                    allowed_tables=allowed_tables,
+                    deferred_metadata=deferred_metadata,
                 )
-
-            # Step 9: Deferred Metadata (views, constraints, and converted code objects)
-            if migration.migrate_schema:
-                migration.current_step = 9
+            elif deferred_metadata:
+                migration.current_step = 6
                 db.commit()
-                all_objs = db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).all()
-                skipped_sources = {
-                    o.source_fqn.upper()
-                    for o in all_objs
-                    if o.object_type == "table"
-                    and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
-                }
-                skipped_targets = {
-                    (o.target_fqn or "").lower()
-                    for o in all_objs
-                    if o.object_type == "table"
-                    and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
-                }
-                deferred = []
-                for o in ordered:
-                    if o.object_type in {"schema", "table"}:
-                        continue
-                    if o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"}:
-                        continue
-                    deps_upper = {str(d).upper() for d in (o.dependencies or [])}
-                    if deps_upper & skipped_sources or (o.target_fqn or "").lower() in skipped_targets:
-                        continue
-                    stmts = (o.target_schema or {}).get("statements") or []
-                    deferred.append(
-                        {
-                            "object_type": o.object_type,
-                            "source_fqn": o.source_fqn,
-                            "target_fqn": o.target_fqn,
-                            "translated_sql": o.translated_sql,
-                            "statements": stmts,
-                            "name": f"pk_{o.target_fqn.split('.')[-1]}",
-                            "columns": o.source_schema.get("primary_keys", []),
+                run_info = self.dispatcher.dispatch_spark_transform(
+                    adapters,
+                    migration.id,
+                    "metadata",
+                    {
+                        "run_manifest_payload": {
+                            "migration_id": migration.id,
+                            "source_type": migration.source_type,
+                            "destination_type": migration.destination_type,
+                            "items": [],
+                            "deferred_metadata": deferred_metadata,
                         }
-                    )
-                if deferred:
-                    dst.apply_metadata(deferred)
-                    self._log(db, migration.id, 9, "INFO", f"Applied {len(deferred)} deferred objects.")
+                    },
+                )
+                self._log_metadata_results(db, migration.id, run_info, len(deferred_metadata))
 
-            # Step 10: Validation & Reconciliation
+            # Step 8: Validation & Reconciliation
             migration.status = MigrationStatus.VALIDATING.value
-            migration.current_step = 10
+            migration.current_step = 8
             db.commit()
             val_results = self.validator.validate_migration(migration, db)
             any_failed = any(r.status == ValidationStatus.FAIL.value for r in val_results)
 
-            # Step 11: Completion
-            migration.current_step = 11
+            # Step 9: Completion
+            migration.current_step = 9
             if any_failed:
                 migration.status = MigrationStatus.FAILED.value
                 migration.error_message = "One or more validation checks failed."
@@ -187,7 +178,7 @@ class MigrationOrchestrator:
             self._log(
                 db,
                 migration.id,
-                11,
+                9,
                 "ERROR" if any_failed else "INFO",
                 f"Migration finished with status '{migration.status}'.",
             )
@@ -245,6 +236,88 @@ class MigrationOrchestrator:
             db.add_all(new_manifests)
             db.commit()
 
+    def _build_deferred_metadata(
+        self,
+        migration: Migration,
+        ordered: list[CanonicalObject],
+        db: Session,
+    ) -> list[dict[str, Any]]:
+        all_objs = db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).all()
+        skipped_sources = {
+            o.source_fqn.upper()
+            for o in all_objs
+            if o.object_type == "table"
+            and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
+        }
+        skipped_targets = {
+            (o.target_fqn or "").lower()
+            for o in all_objs
+            if o.object_type == "table"
+            and (o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"})
+        }
+        deferred: list[dict[str, Any]] = []
+        for o in ordered:
+            if o.object_type in {"schema", "table"}:
+                continue
+            if o.excluded or (o.compatibility_status or "").upper() in {"UNSUPPORTED", "MANUAL", "SKIPPED"}:
+                continue
+            deps_upper = {str(d).upper() for d in (o.dependencies or [])}
+            if deps_upper & skipped_sources or (o.target_fqn or "").lower() in skipped_targets:
+                continue
+
+            stmts = list((o.target_schema or {}).get("statements") or [])
+            if o.object_type == "view" and o.translated_sql and not stmts:
+                stmts = [create_view_sql(o.target_fqn, o.translated_sql)]
+            elif o.object_type == "constraint" and not stmts and o.source_schema.get("primary_keys"):
+                stmts = [
+                    add_primary_key_sql(
+                        o.target_fqn,
+                        f"pk_{o.target_fqn.split('.')[-1]}",
+                        o.source_schema.get("primary_keys", []),
+                    )
+                ]
+            if not stmts:
+                continue
+            deferred.append(
+                {
+                    "object_type": o.object_type,
+                    "source_fqn": o.source_fqn,
+                    "target_fqn": o.target_fqn,
+                    "statements": stmts,
+                }
+            )
+        return deferred
+
+    def _log_metadata_results(
+        self,
+        db: Session,
+        migration_id: str,
+        run_info: dict[str, Any],
+        expected_count: int,
+    ) -> None:
+        meta_results = (run_info.get("results") or {}).get("metadata_results")
+        if isinstance(meta_results, list):
+            failed = [m for m in meta_results if m.get("status") == "FAILED"]
+            succeeded = len(meta_results) - len(failed)
+            self._log(
+                db,
+                migration_id,
+                6,
+                "INFO" if not failed else "ERROR",
+                f"Applied {succeeded}/{len(meta_results)} metadata object(s) on Databricks Spark.",
+            )
+            if failed:
+                first_err = failed[0].get("error") or "Metadata execution failed"
+                raise RuntimeError(f"Databricks metadata failed for {failed[0].get('target_fqn')}: {first_err}")
+        elif expected_count > 0:
+            self._log(
+                db,
+                migration_id,
+                6,
+                "INFO",
+                f"Applied {expected_count} metadata object(s) on Databricks Spark.",
+            )
+
     def _execute_data_movement(
         self,
         migration: Migration,
@@ -256,6 +329,7 @@ class MigrationOrchestrator:
         db: Session,
         *,
         allowed_tables: set[str] | None = None,
+        deferred_metadata: list[dict[str, Any]] | None = None,
     ) -> None:
         staging_prefix = self.dispatcher.staging_prefix(migration)
         table_objs = {
@@ -283,7 +357,7 @@ class MigrationOrchestrator:
             )
             tbl_meta = self._to_table_metadata(obj)
 
-            # Steps 6 & 7: Extract & stage only PENDING or FAILED partitions
+            # Step 6: Extract & stage only PENDING or FAILED partitions
             for pm in manifests:
                 if pm.status == PartitionStatus.LOADED.value:
                     continue
@@ -303,7 +377,7 @@ class MigrationOrchestrator:
                         pm.checksum = res.checksum
                         pm.status = PartitionStatus.STAGED.value
                         pm.error_message = None
-                        migration.current_step = 7
+                        migration.current_step = 6
                         db.commit()
                     except Exception as exc:
                         pm.status = PartitionStatus.FAILED.value
@@ -328,7 +402,7 @@ class MigrationOrchestrator:
                 ],
             )
 
-            # Step 8: Collect for batch Spark job OR load directly via DestinationConnector
+            # Step 6: Collect for batch Spark job OR load directly via DestinationConnector
             to_load = [pm for pm in manifests if pm.status != PartitionStatus.LOADED.value]
             if to_load:
                 uris = [pm.staging_uri for pm in to_load if pm.staging_uri]
@@ -368,7 +442,7 @@ class MigrationOrchestrator:
                     if transformed_uri:
                         spark_batch_targets.append((obj.target_fqn, table_fqn, [transformed_uri]))
                 else:
-                    migration.current_step = 8
+                    migration.current_step = 6
                     db.commit()
                     try:
                         dst.load_data(obj.target_fqn, uris, adapters.storage)
@@ -386,14 +460,14 @@ class MigrationOrchestrator:
                     self._log(
                         db,
                         migration.id,
-                        8,
+                        6,
                         "INFO",
                         f"Loaded {len(manifests)} partition(s) into {obj.target_fqn}.",
                         table_fqn=table_fqn,
                     )
 
-        if use_spark_batch and spark_batch_items:
-            migration.current_step = 8
+        if use_spark_batch and (spark_batch_items or deferred_metadata):
+            migration.current_step = 6
             db.commit()
             try:
                 run_info = self.dispatcher.dispatch_spark_transform(
@@ -406,6 +480,7 @@ class MigrationOrchestrator:
                             "source_type": migration.source_type,
                             "destination_type": migration.destination_type,
                             "items": spark_batch_items,
+                            "deferred_metadata": deferred_metadata or [],
                         }
                     },
                 )
@@ -418,13 +493,15 @@ class MigrationOrchestrator:
                 self._log(
                     db,
                     migration.id,
-                    8,
+                    6,
                     "INFO",
                     f"Spark batch job completed for {len(spark_batch_items)} tables "
                     f"(run_id={run_info.get('run_id')}, url={run_info.get('run_page_url')}).",
                 )
+                if deferred_metadata:
+                    self._log_metadata_results(db, migration.id, run_info, len(deferred_metadata))
                 if run_info.get("logs"):
-                    self._log(db, migration.id, 8, "INFO", run_info["logs"])
+                    self._log(db, migration.id, 6, "INFO", run_info["logs"])
             except Exception as exc:
                 for pm in spark_batch_manifests:
                     pm.status = PartitionStatus.FAILED.value

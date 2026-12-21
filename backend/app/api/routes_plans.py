@@ -1,4 +1,4 @@
-"""Step 4: Migration Plan generation and human approval endpoints."""
+"""Step 5: Migration Plan generation and human approval endpoints."""
 
 from __future__ import annotations
 
@@ -159,7 +159,7 @@ def approve_plan(
     plan.approved_by = payload.approved_by
     plan.approved_at = datetime.now(timezone.utc)
     migration.status = MigrationStatus.APPROVED.value
-    migration.current_step = 4
+    migration.current_step = 5
     db.commit()
 
     if payload.auto_execute:

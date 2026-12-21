@@ -1,4 +1,4 @@
-"""Step 4: Deterministic Migration Plan Generator."""
+"""Step 5: Deterministic Migration Plan Generator."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class MigrationPlanner:
         partition_strategies: dict[str, Any] = {}
         step_num = 1
 
-        # Step 5: Schemas & base tables
+        # Step 6a: Schemas & base tables
         if migration.migrate_schema:
             for obj in ordered:
                 if obj.object_type == "schema":
@@ -74,7 +74,7 @@ class MigrationPlanner:
                     )
                     step_num += 1
 
-        # Steps 6-8: Data extraction, staging, and load
+        # Step 6b: Data extraction, staging, and load
         if migration.migrate_data:
             for obj in ordered:
                 if obj.object_type != "table":
@@ -105,7 +105,7 @@ class MigrationPlanner:
                 )
                 step_num += 1
 
-        # Step 9: Deferred views, constraints & converted code objects
+        # Step 6c: Deferred views, constraints & converted code objects
         skipped_table_fqns = {
             o.source_fqn.upper()
             for o in objects
@@ -134,7 +134,7 @@ class MigrationPlanner:
                 )
                 step_num += 1
 
-        # Step 10: Validation
+        # Step 8: Validation
         for obj in ordered:
             if obj.object_type == "table":
                 execution_steps.append(
@@ -156,11 +156,11 @@ class MigrationPlanner:
             is_approved=False,
         )
         db.add(plan)
-        migration.current_step = 4
+        migration.current_step = 5
         db.add(
             ExecutionLog(
                 migration_id=migration.id,
-                step=4,
+                step=5,
                 level="INFO",
                 message=f"Generated plan version {next_version} with {len(execution_steps)} steps.",
             )

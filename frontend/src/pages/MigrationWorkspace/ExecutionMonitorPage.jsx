@@ -6,6 +6,37 @@ import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJour
 import { mapBackendStepToUiStep } from '../../utils/migrationMapper';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
+function buildSourceDdl(obj) {
+  if (!obj) return '';
+  if (obj.object_type !== 'table') {
+    return obj.source_schema?.source_sql || obj.source_schema?.definition_sql || `-- ${obj.object_type.toUpperCase()} ${obj.source_fqn}`;
+  }
+  const cols = obj.source_schema?.columns || obj.target_schema?.columns || [];
+  if (cols.length === 0) return `CREATE TABLE ${obj.source_fqn};`;
+  const lines = cols.map((c) => `  ${(c.name || '').toUpperCase()} ${c.source_type || c.data_type || 'VARIANT'}${c.nullable === false ? ' NOT NULL' : ''}`);
+  return `CREATE TABLE ${obj.source_fqn} (\n${lines.join(',\n')}\n);`;
+}
+
+function buildTargetDdl(obj) {
+  if (!obj) return '';
+  if (obj.object_type !== 'table') {
+    if (obj.translated_sql) return obj.translated_sql;
+    if ((obj.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || obj.excluded) {
+      return `-- Not generated (${obj.excluded ? 'Excluded' : 'Unsupported'})`;
+    }
+    return `-- ${obj.target_fqn || obj.source_fqn}`;
+  }
+  if (obj.excluded || (obj.compatibility_status || '').toUpperCase() === 'UNSUPPORTED') {
+    return `-- Skipped (${obj.excluded ? 'Excluded in Mappings' : 'Contains unsupported column types'})`;
+  }
+  const cols = obj.target_schema?.columns || [];
+  if (cols.length === 0) return `CREATE OR REPLACE TABLE ${obj.target_fqn} USING DELTA;`;
+  const lines = cols
+    .filter((c) => c.target_type)
+    .map((c) => `  ${c.target_name || c.name} ${c.target_type}${c.nullable === false ? ' NOT NULL' : ''}`);
+  return `CREATE OR REPLACE TABLE ${obj.target_fqn} (\n${lines.join(',\n')}\n) USING DELTA;`;
+}
+
 export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavigate, onRefresh }) {
   const [tab, setTab] = useState(initialTab);
   const [statusData, setStatusData] = useState(null);
@@ -18,6 +49,8 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
   const [cdcSyncing, setCdcSyncing] = useState(false);
   const [boardSearch, setBoardSearch] = useState('');
   const [boardFilter, setBoardFilter] = useState('All');
+  const [selectedBoardItem, setSelectedBoardItem] = useState(null);
+  const [drawerTab, setDrawerTab] = useState('overview');
   const [wsState, setWsState] = useState('disconnected');
   const [partFilter, setPartFilter] = useState('All');
   const { enqueueSnackbar } = useUI();
@@ -291,10 +324,9 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
             const wavesRunning = kpis.waves_running ?? 0;
             const wavesPending = kpis.waves_pending ?? Math.max(0, totalWaves - wavesCompleted - wavesRunning);
             const blockedObjects = kpis.blocked_objects ?? 0;
-            const totalIssues = tablesFailed + blockedObjects;
 
             return (
-              <div className="wp-grid-4">
+              <div className="wp-grid-5">
                 <div className="wp-kpi-card" style={{ borderTop: '3px solid #2563eb' }}>
                   <div className="wp-kpi-label">Tables migrated</div>
                   <div className="wp-kpi-value">
@@ -326,13 +358,22 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                           : 'No waves generated'}
                   </div>
                 </div>
-                <div className="wp-kpi-card" style={{ borderTop: `3px solid ${totalIssues > 0 ? '#dc2626' : '#94a3b8'}` }}>
-                  <div className="wp-kpi-label">Failed / Blocked</div>
-                  <div className="wp-kpi-value" style={{ color: totalIssues > 0 ? 'var(--color-error)' : 'inherit' }}>
-                    {totalIssues}
+                <div className="wp-kpi-card" style={{ borderTop: `3px solid ${tablesFailed > 0 ? '#dc2626' : '#94a3b8'}` }}>
+                  <div className="wp-kpi-label">Failed</div>
+                  <div className="wp-kpi-value" style={{ color: tablesFailed > 0 ? 'var(--color-error)' : 'inherit' }}>
+                    {tablesFailed}
                   </div>
                   <div className="wp-kpi-sub">
-                    {tablesFailed} failed · {blockedObjects} unsupported
+                    Execution failures
+                  </div>
+                </div>
+                <div className="wp-kpi-card" style={{ borderTop: `3px solid ${blockedObjects > 0 ? '#6d28d9' : '#94a3b8'}` }}>
+                  <div className="wp-kpi-label">Blocked</div>
+                  <div className="wp-kpi-value" style={{ color: blockedObjects > 0 ? '#6d28d9' : 'inherit' }}>
+                    {blockedObjects}
+                  </div>
+                  <div className="wp-kpi-sub">
+                    Unsupported / excluded
                   </div>
                 </div>
               </div>
@@ -355,15 +396,34 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   onChange={(e) => setBoardSearch(e.target.value)}
                 />
                 <div className="wp-filter-pills">
-                  {['All', 'Pending', 'Succeeded', 'Failed'].map((f) => (
+                  {[
+                    { id: 'All', dot: null },
+                    { id: 'Pending', dot: '#64748b' },
+                    { id: 'Running', dot: '#2563eb' },
+                    { id: 'Succeeded', dot: '#047857' },
+                    { id: 'Failed', dot: '#dc2626' },
+                    { id: 'Blocked', dot: '#6d28d9' },
+                  ].map((f) => (
                     <button
-                      key={f}
+                      key={f.id}
                       type="button"
-                      className={`wp-filter-pill ${boardFilter === f ? 'is-active' : ''}`}
-                      style={{ height: 26, fontSize: '0.72rem', padding: '0 8px' }}
-                      onClick={() => setBoardFilter(f)}
+                      className={`wp-filter-pill ${boardFilter === f.id ? 'is-active' : ''}`}
+                      style={{ height: 26, fontSize: '0.72rem', padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => setBoardFilter(f.id)}
                     >
-                      {f}
+                      {f.dot && (
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: f.dot,
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      {f.id}
                     </button>
                   ))}
                 </div>
@@ -389,32 +449,45 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   const isLastWave = wIdx === waves.length - 1;
                   const waveCodeObjects = isLastWave
                     ? compatObjects
-                        .filter(
-                          (o) =>
-                            !['schema', 'table', 'primary_key', 'foreign_key'].includes((o.object_type || '').toLowerCase()) &&
-                            !o.excluded &&
-                            !['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()),
-                        )
-                        .map((o) => {
-                          const step9Ok = logs.some((l) => Number(l.step) === 9 && l.level !== 'ERROR');
-                          const step9Err = logs.some((l) => Number(l.step) === 9 && l.level === 'ERROR');
-                          const tblStatus =
-                            liveStatus === 'RUNNING'
-                              ? currentStep >= 9
-                                ? 'Running'
-                                : 'Pending'
-                              : step9Ok
-                                ? 'Succeeded'
-                                : step9Err
-                                  ? 'Failed'
-                                  : 'Pending';
-                          return {
-                            tbl: o.source_fqn,
-                            type: o.object_type,
-                            tblStatus,
-                            rows: 0,
-                          };
-                        })
+                      .filter(
+                        (o) =>
+                          !['schema', 'table', 'primary_key', 'foreign_key'].includes((o.object_type || '').toLowerCase()) &&
+                          !o.excluded,
+                      )
+                      .map((o) => {
+                        const isBlockedObj = ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes(
+                          (o.compatibility_status || '').toUpperCase(),
+                        );
+                        const metaOk = logs.some(
+                          (l) =>
+                            Number(l.step) === 6 &&
+                            (l.message || '').toLowerCase().includes('metadata') &&
+                            l.level !== 'ERROR',
+                        );
+                        const metaErr = logs.some(
+                          (l) =>
+                            Number(l.step) === 6 &&
+                            (l.message || '').toLowerCase().includes('metadata') &&
+                            l.level === 'ERROR',
+                        );
+                        const tblStatus = isBlockedObj
+                          ? 'Blocked'
+                          : liveStatus === 'RUNNING'
+                            ? currentStep >= 6
+                              ? 'Running'
+                              : 'Pending'
+                            : liveStatus === 'COMPLETED' || metaOk
+                              ? 'Succeeded'
+                              : metaErr
+                                ? 'Failed'
+                                : 'Pending';
+                        return {
+                          tbl: o.source_fqn,
+                          type: o.object_type,
+                          tblStatus,
+                          rows: 0,
+                        };
+                      })
                     : [];
                   const allTables = [
                     ...(w.tables || []).map((tbl) => {
@@ -435,12 +508,13 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                     ...waveCodeObjects,
                   ];
 
-                  const succeededCount = allTables.filter((c) => c.tblStatus === 'Succeeded').length;
-                  const failedCount = allTables.filter((c) => c.tblStatus === 'Failed').length;
+                  const runnableTables = allTables.filter((c) => c.tblStatus !== 'Blocked');
+                  const succeededCount = runnableTables.filter((c) => c.tblStatus === 'Succeeded').length;
+                  const failedCount = runnableTables.filter((c) => c.tblStatus === 'Failed').length;
                   const effectiveWaveStatus =
                     failedCount > 0
                       ? 'FAILED'
-                      : allTables.length > 0 && succeededCount === allTables.length
+                      : runnableTables.length > 0 && succeededCount === runnableTables.length
                         ? 'COMPLETED'
                         : liveStatus === 'COMPLETED'
                           ? 'COMPLETED'
@@ -499,13 +573,24 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                               ? '#0f766e'
                               : c.tblStatus === 'Failed'
                                 ? '#dc2626'
-                                : c.tblStatus === 'Running'
-                                  ? '#2563eb'
-                                  : '#cbd5e1';
+                                : c.tblStatus === 'Blocked'
+                                  ? '#6d28d9'
+                                  : c.tblStatus === 'Running'
+                                    ? '#2563eb'
+                                    : '#cbd5e1';
                           return (
                             <div
                               key={c.tbl}
+                              className="wp-board-card"
                               title={c.tbl}
+                              onClick={() => {
+                                setSelectedBoardItem({
+                                  fqn: c.tbl,
+                                  waveLabel: `Wave ${w.wave_number}`,
+                                  status: c.tblStatus,
+                                });
+                                setDrawerTab('overview');
+                              }}
                               style={{
                                 background: '#ffffff',
                                 border: '1px solid var(--color-border-light)',
@@ -515,11 +600,12 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                                 display: 'flex',
                                 flexDirection: 'column',
                                 gap: 5,
+                                cursor: 'pointer',
                                 boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
                               }}
                             >
                               <div className="wp-mono" style={{ fontSize: '0.76rem', fontWeight: 600, wordBreak: 'break-word' }}>
-                                {c.tbl.split('.').pop()}
+                                {c.tbl.split('.').slice(-2).join('.')}
                               </div>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <StatusPill
@@ -528,9 +614,11 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                                       ? 'success'
                                       : c.tblStatus === 'Failed'
                                         ? 'error'
-                                        : c.tblStatus === 'Running'
-                                          ? 'info'
-                                          : 'neutral'
+                                        : c.tblStatus === 'Blocked'
+                                          ? 'purple'
+                                          : c.tblStatus === 'Running'
+                                            ? 'info'
+                                            : 'neutral'
                                   }
                                   dot
                                 >
@@ -562,16 +650,21 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   const deferred = [];
 
                   const manualOrBlocked = compatObjects
-                    .filter((o) => o.excluded || ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase()))
-                    .map((o) => {
-                      const statusUpper = (o.compatibility_status || '').toUpperCase();
-                      return {
-                        fqn: o.source_fqn,
-                        type: o.object_type,
-                        label: o.excluded ? 'Excluded' : statusUpper === 'MANUAL' || statusUpper === 'UNSUPPORTED' ? 'Unsupported' : o.compatibility_status,
-                      };
+                    .filter((o) => {
+                      const t = (o.object_type || '').toLowerCase();
+                      if (t === 'schema' || t === 'primary_key' || t === 'foreign_key') return false;
+                      if (o.excluded) return true;
+                      return (
+                        t === 'table' &&
+                        ['MANUAL', 'SKIPPED', 'UNSUPPORTED'].includes((o.compatibility_status || '').toUpperCase())
+                      );
                     })
-                    .filter((c) => !q || c.fqn.toLowerCase().includes(q));
+                    .map((o) => ({
+                      fqn: o.source_fqn,
+                      type: o.object_type,
+                      label: 'Blocked',
+                    }))
+                    .filter((c) => (!q || c.fqn.toLowerCase().includes(q)) && (boardFilter === 'All' || boardFilter === 'Blocked'));
 
                   return (
                     <>
@@ -601,6 +694,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                           {deferred.map((c) => (
                             <div
                               key={c.fqn}
+                              className="wp-board-card"
                               title={c.fqn}
                               style={{
                                 background: '#ffffff',
@@ -614,7 +708,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                               }}
                             >
                               <div className="wp-mono" style={{ fontSize: '0.75rem', fontWeight: 600, wordBreak: 'break-word' }}>
-                                {c.fqn.split('.').pop()}
+                                {c.fqn.split('.').slice(-2).join('.')}
                               </div>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <StatusPill variant={c.tblStatus === 'Succeeded' ? 'success' : c.tblStatus === 'Failed' ? 'error' : 'neutral'} dot>
@@ -631,10 +725,10 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                           style={{
                             flex: '0 0 260px',
                             border: '1px solid var(--color-border-light)',
-                            borderTop: '3px solid #dc2626',
+                            borderTop: '3px solid #6d28d9',
                             borderRadius: 'var(--radius-md)',
                             padding: 14,
-                            background: '#fef2f2',
+                            background: '#f5f3ff',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 10,
@@ -643,30 +737,40 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <div>
                               <strong style={{ fontSize: '0.85rem' }}>Not in a wave</strong>
-                              <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Unsupported</div>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Blocked</div>
                             </div>
-                            <StatusPill variant="error" dot>{manualOrBlocked.length}</StatusPill>
+                            <StatusPill variant="purple" dot>{manualOrBlocked.length}</StatusPill>
                           </div>
                           {manualOrBlocked.map((c) => (
                             <div
                               key={c.fqn}
+                              className="wp-board-card"
                               title={c.fqn}
+                              onClick={() => {
+                                setSelectedBoardItem({
+                                  fqn: c.fqn,
+                                  waveLabel: 'Not in a wave',
+                                  status: c.label,
+                                });
+                                setDrawerTab('overview');
+                              }}
                               style={{
                                 background: '#ffffff',
-                                border: '1px solid #fecaca',
-                                borderLeft: '3px solid #dc2626',
+                                border: '1px solid #ddd6fe',
+                                borderLeft: '3px solid #6d28d9',
                                 borderRadius: 8,
                                 padding: '9px 11px',
                                 display: 'flex',
                                 flexDirection: 'column',
                                 gap: 5,
+                                cursor: 'pointer',
                               }}
                             >
                               <div className="wp-mono" style={{ fontSize: '0.75rem', fontWeight: 600, wordBreak: 'break-word' }}>
-                                {c.fqn.split('.').pop()}
+                                {c.fqn.split('.').slice(-2).join('.')}
                               </div>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <StatusPill variant="error" dot>{c.label}</StatusPill>
+                                <StatusPill variant="purple" dot>{c.label}</StatusPill>
                                 <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>{c.type}</span>
                               </div>
                             </div>
@@ -732,11 +836,11 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                 {logs.length === 0
                   ? 'Waiting for execution logs...'
                   : logs
-                      .map(
-                        (l) =>
-                          `${l.created_at ? new Date(l.created_at).toLocaleTimeString() : ''} [${l.level}] ${l.step}${l.table_fqn ? ` (${l.table_fqn})` : ''}: ${l.message}`,
-                      )
-                      .join('\n')}
+                    .map(
+                      (l) =>
+                        `${l.created_at ? new Date(l.created_at).toLocaleTimeString() : ''} [${l.level}] ${l.step}${l.table_fqn ? ` (${l.table_fqn})` : ''}: ${l.message}`,
+                    )
+                    .join('\n')}
               </pre>
             </section>
           </div>
@@ -964,6 +1068,263 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
         next={{ id: 'quarantine', label: '7. Quarantine' }}
         onNavigate={onNavigate}
       />
+
+      {selectedBoardItem && (() => {
+        const compatObj = compatObjects.find(
+          (o) => (o.source_fqn || '').toUpperCase() === (selectedBoardItem.fqn || '').toUpperCase(),
+        );
+        const itemParts = partitions.filter(
+          (p) => (p.table_fqn || '').toUpperCase() === (selectedBoardItem.fqn || '').toUpperCase(),
+        );
+        const objType = (compatObj?.object_type || 'table').toUpperCase();
+        const srcRows = compatObj?.source_schema?.row_count ?? compatObj?.row_count ?? null;
+        const loadedRows = itemParts.reduce(
+          (acc, p) => (p.status === 'LOADED' ? acc + (p.row_count || 0) : acc),
+          0,
+        );
+        const strategy = itemParts[0]?.strategy || (objType === 'TABLE' ? 'DIRECT_EXTRACT' : 'DDL_APPLY');
+        const partError = itemParts.find((p) => p.error_message)?.error_message;
+        const statusPillVariant =
+          selectedBoardItem.status === 'Succeeded'
+            ? 'success'
+            : selectedBoardItem.status === 'Failed'
+              ? 'error'
+              : selectedBoardItem.status === 'Blocked'
+                ? 'purple'
+                : selectedBoardItem.status === 'Running'
+                  ? 'info'
+                  : 'neutral';
+
+        return (
+          <div
+            onClick={() => setSelectedBoardItem(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.28)',
+              zIndex: 1200,
+              display: 'flex',
+              justifyContent: 'flex-end',
+            }}
+          >
+            <aside
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 540,
+                maxWidth: '94vw',
+                height: '100vh',
+                background: '#ffffff',
+                boxShadow: '-8px 0 30px rgba(15, 23, 42, 0.16)',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {/* Drawer Header */}
+              <div
+                style={{
+                  padding: '16px 20px',
+                  borderBottom: '1px solid var(--color-border-light)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <span
+                    className="wp-mono"
+                    style={{ fontWeight: 700, fontSize: '0.95rem', wordBreak: 'break-all' }}
+                  >
+                    {selectedBoardItem.fqn}
+                  </span>
+                  <StatusPill variant={statusPillVariant} dot>
+                    {selectedBoardItem.status}
+                  </StatusPill>
+                </div>
+                <button
+                  type="button"
+                  className="wp-btn wp-btn--ghost wp-btn--sm"
+                  onClick={() => setSelectedBoardItem(null)}
+                  aria-label="Close object details"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Drawer Sub-tabs */}
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 18,
+                  padding: '0 20px',
+                  borderBottom: '1px solid var(--color-border-light)',
+                }}
+              >
+                {[
+                  { id: 'overview', label: 'Overview' },
+                  ...(objType === 'TABLE' ? [{ id: 'partitions', label: `Files / Partitions (${itemParts.length})` }] : []),
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDrawerTab(t.id)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      borderBottom: drawerTab === t.id ? '2px solid #0f172a' : '2px solid transparent',
+                      padding: '10px 2px',
+                      fontSize: '0.82rem',
+                      fontWeight: drawerTab === t.id ? 600 : 500,
+                      color: drawerTab === t.id ? '#0f172a' : 'var(--color-text-muted)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Drawer Body */}
+              <div style={{ padding: 20, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {drawerTab === 'overview' ? (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      {[
+                        { label: 'Type', value: objType },
+                        { label: 'Wave', value: selectedBoardItem.waveLabel },
+                        { label: 'Target', value: compatObj?.target_fqn || '—', mono: true },
+                        { label: 'Phase / Status', value: selectedBoardItem.status },
+                        ...(objType === 'TABLE'
+                          ? [
+                            {
+                              label: 'Rows src / loaded',
+                              value: `${srcRows != null ? Number(srcRows).toLocaleString() : '—'} / ${loadedRows > 0 ? loadedRows.toLocaleString() : '—'}`,
+                            },
+                            { label: 'Size', value: compatObj?.size_human || '—' },
+                          ]
+                          : []),
+                        { label: 'Strategy', value: strategy.toUpperCase(), mono: true },
+                      ].map((box) => (
+                        <div
+                          key={box.label}
+                          style={{
+                            border: '1px solid var(--color-border-light)',
+                            borderRadius: 8,
+                            padding: '10px 12px',
+                            background: '#ffffff',
+                          }}
+                        >
+                          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>
+                            {box.label}
+                          </div>
+                          <div
+                            className={box.mono ? 'wp-mono' : undefined}
+                            style={{ fontSize: '0.8rem', fontWeight: 600, wordBreak: 'break-word' }}
+                          >
+                            {box.value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div style={{ fontSize: '0.8rem' }}>
+                      <strong>Depends on:</strong>{' '}
+                      <span className="wp-mono" style={{ color: 'var(--color-text-secondary)' }}>
+                        {(compatObj?.dependencies || []).length > 0 ? compatObj.dependencies.join(', ') : '—'}
+                      </span>
+                    </div>
+
+                    {(partError || (compatObj?.warnings || []).length > 0) && (
+                      <div className="wp-banner wp-banner--error" style={{ fontSize: '0.78rem' }}>
+                        {partError || compatObj.warnings.join(' · ')}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                      <div>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: 6 }}>
+                          {migration.source} source
+                        </div>
+                        <pre
+                          className="wp-mono"
+                          style={{
+                            margin: 0,
+                            padding: 10,
+                            borderRadius: 8,
+                            border: '1px solid var(--color-border-light)',
+                            background: '#f8fafc',
+                            fontSize: '0.72rem',
+                            overflowX: 'auto',
+                            maxHeight: 220,
+                          }}
+                        >
+                          {buildSourceDdl(compatObj)}
+                        </pre>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: 6 }}>
+                          {migration.destination} target
+                        </div>
+                        <pre
+                          className="wp-mono"
+                          style={{
+                            margin: 0,
+                            padding: 10,
+                            borderRadius: 8,
+                            border: '1px solid var(--color-border-light)',
+                            background: '#f8fafc',
+                            fontSize: '0.72rem',
+                            overflowX: 'auto',
+                            maxHeight: 220,
+                          }}
+                        >
+                          {buildTargetDdl(compatObj)}
+                        </pre>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {itemParts.length === 0 ? (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                        No partition manifests recorded yet for this table.
+                      </div>
+                    ) : (
+                      itemParts.map((p) => (
+                        <div
+                          key={p.id}
+                          style={{
+                            border: '1px solid var(--color-border-light)',
+                            borderRadius: 8,
+                            padding: '10px 12px',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <strong>Partition #{p.partition_index}</strong>
+                            <StatusPill variant={getMigrationStatusVariant(p.status)} dot>{p.status}</StatusPill>
+                          </div>
+                          <div style={{ color: 'var(--color-text-secondary)' }}>
+                            Rows: <strong>{(p.row_count || 0).toLocaleString()}</strong>
+                          </div>
+                          {p.staging_uri && (
+                            <div className="wp-mono" style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', marginTop: 4, wordBreak: 'break-all' }}>
+                              {p.staging_uri}
+                            </div>
+                          )}
+                          {p.error_message && (
+                            <div style={{ color: 'var(--color-error)', marginTop: 4 }}>{p.error_message}</div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </aside>
+          </div>
+        );
+      })()}
     </div>
   );
 }

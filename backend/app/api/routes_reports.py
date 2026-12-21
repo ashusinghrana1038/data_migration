@@ -1,4 +1,4 @@
-"""Steps 10–11: Validation and final migration report endpoints."""
+"""Steps 8–9: Validation and final migration report endpoints."""
 
 from __future__ import annotations
 

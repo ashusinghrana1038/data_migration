@@ -1,13 +1,22 @@
+import { Children } from 'react';
 import { cn } from '../../utils/classNames';
 
+function toTitleCase(value) {
+  if (typeof value !== 'string') return value;
+  return value.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
 export function StatusPill({ variant = 'neutral', dot = false, children, className = '', style }) {
+  const formattedChildren = Children.map(children, (child) =>
+    typeof child === 'string' ? toTitleCase(child) : child,
+  );
   return (
     <span
       className={cn('wp-pill', `wp-pill--${variant}`, className)}
-      style={{ textTransform: 'uppercase', ...style }}
+      style={style}
     >
       {dot && <span className="wp-pill-dot" aria-hidden="true" />}
-      {children}
+      {formattedChildren}
     </span>
   );
 }

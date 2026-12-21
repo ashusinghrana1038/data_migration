@@ -581,6 +581,16 @@ p {
   text-decoration: underline;
 }
 
+.wp-board-card {
+  transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.wp-board-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.09) !important;
+  border-color: #93c5fd !important;
+}
+
 @media (max-width: 1200px) {
   .wp-grid-main-aside {
     grid-template-columns: 1fr;

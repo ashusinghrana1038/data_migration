@@ -141,7 +141,7 @@ class SourceConnector(BaseConnector):
 
     @abstractmethod
     def compute_validation_metrics(self, table_fqn: str, checks: list[str]) -> dict[str, Any]:
-        """Compute source-side row counts, null counts, and aggregates for Step 10."""
+        """Compute source-side row counts, null counts, and aggregates for Step 8."""
 
 
 class DestinationConnector(BaseConnector):
@@ -149,7 +149,7 @@ class DestinationConnector(BaseConnector):
 
     @abstractmethod
     def create_target_objects(self, objects: list[dict[str, Any]]) -> list[str]:
-        """Create target databases/schemas and base tables in dependency order (Step 5)."""
+        """Create target databases/schemas and base tables in dependency order (Step 6)."""
 
     @abstractmethod
     def load_data(
@@ -158,12 +158,8 @@ class DestinationConnector(BaseConnector):
         staging_uris: list[str],
         storage: StorageAdapter,
     ) -> LoadResult:
-        """Idempotently bulk-load staged Parquet files into the target table (Step 8)."""
-
-    @abstractmethod
-    def apply_metadata(self, deferred_objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Apply deferred PKs, FKs, views, and permissions in dependency order (Step 9)."""
+        """Idempotently bulk-load staged Parquet files into the target table (Step 6)."""
 
     @abstractmethod
     def compute_validation_metrics(self, table_fqn: str, checks: list[str]) -> dict[str, Any]:
-        """Compute destination-side row counts, null counts, and aggregates for Step 10."""
+        """Compute destination-side row counts, null counts, and aggregates for Step 8."""

@@ -28,21 +28,14 @@ export function mapBackendStepToUiStep(status, currentStep) {
   const lifecycle = (status || 'CREATED').toUpperCase();
   const stepNum = Number(currentStep || 1);
 
-  if (lifecycle === 'COMPLETED') return { uiStep: 9, completedStep: 9, activeStep: '9' };
-  if (lifecycle === 'VALIDATING' || stepNum === 10) return { uiStep: 8, completedStep: 7, activeStep: '8' };
-  if (lifecycle === 'RUNNING' || (stepNum >= 5 && stepNum <= 9)) return { uiStep: 6, completedStep: 5, activeStep: '6' };
-  if (lifecycle === 'APPROVED') return { uiStep: 6, completedStep: 5, activeStep: '6' };
-  if (lifecycle === 'PLANNING' || stepNum === 4) return { uiStep: 5, completedStep: 4, activeStep: '5' };
+  if (lifecycle === 'COMPLETED' || stepNum >= 9) return { uiStep: 9, completedStep: 9, activeStep: '9' };
+  if (lifecycle === 'VALIDATING' || stepNum === 8) return { uiStep: 8, completedStep: 7, activeStep: '8' };
+  if (stepNum === 7) return { uiStep: 7, completedStep: 6, activeStep: '7' };
+  if (lifecycle === 'RUNNING' || lifecycle === 'APPROVED' || stepNum === 6) return { uiStep: 6, completedStep: 5, activeStep: '6' };
+  if (lifecycle === 'PLANNING' || stepNum === 5) return { uiStep: 5, completedStep: 4, activeStep: '5' };
+  if (stepNum === 4) return { uiStep: 4, completedStep: 3, activeStep: '4' };
   if (stepNum === 3) return { uiStep: 3, completedStep: 2, activeStep: '3' };
   if (lifecycle === 'DISCOVERING' || stepNum === 2) return { uiStep: 2, completedStep: 1, activeStep: '2' };
-  if (lifecycle === 'FAILED' || lifecycle === 'CANCELLED') {
-    if (stepNum >= 11) return { uiStep: 9, completedStep: 8, activeStep: '9' };
-    if (stepNum === 10) return { uiStep: 8, completedStep: 7, activeStep: '8' };
-    if (stepNum >= 5) return { uiStep: 6, completedStep: 5, activeStep: '6' };
-    if (stepNum === 4) return { uiStep: 5, completedStep: 4, activeStep: '5' };
-    if (stepNum === 3) return { uiStep: 3, completedStep: 2, activeStep: '3' };
-    if (stepNum === 2) return { uiStep: 2, completedStep: 1, activeStep: '2' };
-  }
   return { uiStep: 1, completedStep: 0, activeStep: '1' };
 }
 
