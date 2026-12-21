@@ -1,11 +1,14 @@
-const TOP_LEVEL_ROUTES = new Map([
-  ['/dashboard', 'dashboard'],
-  ['/migrations', 'migrations'],
-  ['/approvals', 'approvals'],
-  ['/connectors', 'connectors'],
-  ['/rules', 'rules'],
-  ['/health', 'health'],
-]);
+import { useCallback, useMemo } from 'react';
+import { generatePath, matchPath, useLocation, useNavigate } from 'react-router-dom';
+
+const TOP_LEVEL_ROUTES = [
+  { path: '/dashboard', route: 'dashboard' },
+  { path: '/migrations', route: 'migrations' },
+  { path: '/approvals', route: 'approvals' },
+  { path: '/connectors', route: 'connectors' },
+  { path: '/rules', route: 'rules' },
+  { path: '/health', route: 'health' },
+];
 
 const WORKSPACE_SEGMENT_TO_ROUTE = new Map([
   ['overview', 'overview'],
@@ -42,31 +45,33 @@ export function parseLocation(pathname = '/', search = '') {
   const tab = searchParams.get('tab');
 
   if (cleanPath === '/' || cleanPath === '/login') {
-    return { route: 'dashboard', routeParams: {}, migrationId: null, isCanonical: cleanPath === '/dashboard' };
+    return { route: 'dashboard', routeParams: {}, migrationId: null };
   }
 
-  if (TOP_LEVEL_ROUTES.has(cleanPath)) {
-    return {
-      route: TOP_LEVEL_ROUTES.get(cleanPath),
-      routeParams: {},
-      migrationId: null,
-      isCanonical: true,
-    };
-  }
-
-  if (cleanPath === '/migrations/new') {
+  if (matchPath({ path: '/migrations/new', end: true }, cleanPath)) {
     return {
       route: 'configure',
       routeParams: { mode: 'new' },
       migrationId: null,
-      isCanonical: true,
     };
   }
 
-  const migMatch = cleanPath.match(/^\/migrations\/([^/]+)(?:\/([^/]+))?$/);
-  if (migMatch) {
-    const migrationId = decodeURIComponent(migMatch[1]);
-    const segment = migMatch[2] || 'overview';
+  for (const entry of TOP_LEVEL_ROUTES) {
+    if (matchPath({ path: entry.path, end: true }, cleanPath)) {
+      return {
+        route: entry.route,
+        routeParams: {},
+        migrationId: null,
+      };
+    }
+  }
+
+  const workspaceWithSegment = matchPath(
+    { path: '/migrations/:migrationId/:segment', end: true },
+    cleanPath,
+  );
+  if (workspaceWithSegment) {
+    const { migrationId, segment } = workspaceWithSegment.params;
     const mappedRoute = WORKSPACE_SEGMENT_TO_ROUTE.get(segment);
     if (mappedRoute) {
       const routeParams = {};
@@ -75,44 +80,81 @@ export function parseLocation(pathname = '/', search = '') {
         route: mappedRoute,
         routeParams,
         migrationId,
-        isCanonical: Boolean(migMatch[2]) && segment !== 'analyze',
       };
     }
   }
 
-  return { route: 'dashboard', routeParams: {}, migrationId: null, isCanonical: false };
+  const workspaceRoot = matchPath({ path: '/migrations/:migrationId', end: true }, cleanPath);
+  if (workspaceRoot) {
+    const routeParams = {};
+    if (tab) routeParams.tab = tab;
+    return {
+      route: 'overview',
+      routeParams,
+      migrationId: workspaceRoot.params.migrationId,
+    };
+  }
+
+  return { route: 'dashboard', routeParams: {}, migrationId: null };
 }
 
 export function buildPathForRoute(route, params = {}, migrationId = null) {
-  switch (route) {
-    case 'dashboard':
-      return '/dashboard';
-    case 'migrations':
-      return '/migrations';
-    case 'approvals':
-      return '/approvals';
-    case 'connectors':
-      return '/connectors';
-    case 'rules':
-      return '/rules';
-    case 'health':
-      return '/health';
-    case 'configure': {
-      if (params?.mode === 'new' || !migrationId) {
-        return '/migrations/new';
-      }
-      return `/migrations/${encodeURIComponent(migrationId)}/configure`;
-    }
-    default: {
-      const segment = ROUTE_TO_WORKSPACE_SEGMENT.get(route);
-      if (!segment) return '/dashboard';
-      if (!migrationId) return '/migrations';
-      const base = `/migrations/${encodeURIComponent(migrationId)}/${segment}`;
-      if (params?.tab) {
-        const qs = new URLSearchParams({ tab: params.tab });
-        return `${base}?${qs.toString()}`;
-      }
-      return base;
-    }
+  const topLevel = TOP_LEVEL_ROUTES.find((item) => item.route === route);
+  if (topLevel) {
+    return topLevel.path;
   }
+
+  if (route === 'configure' && (params?.mode === 'new' || !migrationId)) {
+    return '/migrations/new';
+  }
+
+  const segment = ROUTE_TO_WORKSPACE_SEGMENT.get(route);
+  if (!segment) return '/dashboard';
+  if (!migrationId) return '/migrations';
+
+  const base = generatePath('/migrations/:migrationId/:segment', {
+    migrationId: String(migrationId),
+    segment,
+  });
+
+  if (params?.tab) {
+    const qs = new URLSearchParams({ tab: params.tab });
+    return `${base}?${qs.toString()}`;
+  }
+
+  return base;
+}
+
+export function useAppNavigation(defaultMigrationIdRef) {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const current = useMemo(
+    () => parseLocation(location.pathname, location.search),
+    [location.pathname, location.search],
+  );
+
+  const navigateTo = useCallback(
+    (nextRoute, params = {}) => {
+      const targetMigrationId =
+        params.migrationId || current.migrationId || defaultMigrationIdRef?.current || null;
+      const nextPath = buildPathForRoute(nextRoute, params, targetMigrationId);
+      const currentFull = `${location.pathname}${location.search}`;
+      if (currentFull !== nextPath) {
+        navigate(nextPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [current.migrationId, defaultMigrationIdRef, location.pathname, location.search, navigate],
+  );
+
+  const startNewMigration = useCallback(() => {
+    navigateTo('configure', { mode: 'new' });
+  }, [navigateTo]);
+
+  return {
+    ...current,
+    navigateTo,
+    startNewMigration,
+  };
 }
