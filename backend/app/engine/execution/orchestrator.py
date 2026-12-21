@@ -408,9 +408,13 @@ class MigrationOrchestrator:
                 uris = [pm.staging_uri for pm in to_load if pm.staging_uri]
                 if use_spark_batch:
                     transformed_uri = (
-                        f"{staging_prefix}/{table_fqn.replace('.', '/')}/transformed"
-                        if migration.destination_type != "databricks"
-                        else None
+                        f"{uris[0].rsplit('/', 1)[0]}/transformed"
+                        if (migration.destination_type != "databricks" and uris)
+                        else (
+                            f"{staging_prefix}/{table_fqn.replace('.', '/')}/transformed"
+                            if migration.destination_type != "databricks"
+                            else None
+                        )
                     )
                     from backend.app.db.models import DataQualityRule
 
@@ -423,6 +427,11 @@ class MigrationOrchestrator:
                         )
                         .all()
                     )
+                    quarantine_uri = (
+                        f"{uris[0].rsplit('/', 1)[0]}/quarantine"
+                        if uris
+                        else f"{staging_prefix}/{table_fqn.replace('.', '/')}/quarantine"
+                    )
                     spark_batch_items.append(
                         {
                             "table_fqn": table_fqn,
@@ -434,7 +443,7 @@ class MigrationOrchestrator:
                                 {"column_name": r.column_name, "rule_type": r.rule_type, "params": r.params, "action": r.action}
                                 for r in dq_rows
                             ],
-                            "quarantine_uri": f"{staging_prefix}/{table_fqn.replace('.', '/')}/quarantine",
+                            "quarantine_uri": quarantine_uri,
                             "overwrite": (migration.migration_type == "full"),
                         }
                     )
@@ -490,6 +499,25 @@ class MigrationOrchestrator:
                     pm.status = PartitionStatus.LOADED.value
                     pm.error_message = None
                 db.commit()
+                spark_results = (run_info.get("results") or {}).get("results") or []
+                if spark_results:
+                    from backend.app.engine.quality.quality_service import QualityService
+
+                    source_by_target = {
+                        (obj.target_fqn or "").lower(): obj.source_fqn
+                        for obj in table_objs.values()
+                    }
+                    q_count = QualityService().ingest_quarantine_results(
+                        migration.id, spark_results, source_by_target, db
+                    )
+                    if q_count > 0:
+                        self._log(
+                            db,
+                            migration.id,
+                            7,
+                            "WARNING",
+                            f"Quarantined bad rows for {q_count} table(s). Review in Step 7 · Quarantine.",
+                        )
                 self._log(
                     db,
                     migration.id,

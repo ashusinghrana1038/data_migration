@@ -218,7 +218,11 @@ class AzureComputeAdapter(ComputeAdapter):
             ],
         )
         log.info("Submitted Databricks Spark run (run_id=%s) for '%s'", waiter.run_id, job_name)
-        return str(waiter.run_id)
+        run_id_str = str(waiter.run_id)
+        if not hasattr(self, "_results_paths"):
+            self._results_paths = {}
+        self._results_paths[run_id_str] = results_path
+        return run_id_str
 
     def wait_for_job(self, run_id: str, poll_seconds: int = 15, timeout_seconds: int = 3600) -> dict[str, Any]:
         ws = self._workspace()
@@ -242,6 +246,14 @@ class AzureComputeAdapter(ComputeAdapter):
                         status["logs"] = "\n".join(task_logs)
                 except Exception:  # noqa: BLE001
                     pass
+                results_path = getattr(self, "_results_paths", {}).pop(str(run_id), None)
+                if results_path:
+                    try:
+                        dl = ws.files.download(results_path)
+                        raw_results = dl.contents.read().decode("utf-8")
+                        status["results"] = json.loads(raw_results)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("Could not read Spark results from %s: %s", results_path, exc)
                 return status
             if time.monotonic() > deadline:
                 ws.jobs.cancel_run(run_id=int(run_id))

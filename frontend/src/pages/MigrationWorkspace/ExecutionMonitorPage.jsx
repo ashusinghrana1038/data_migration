@@ -470,16 +470,16 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                             (l.message || '').toLowerCase().includes('metadata') &&
                             l.level === 'ERROR',
                         );
+                        const allPartsLoaded =
+                          partitions.length > 0 && partitions.every((p) => p.status === 'LOADED');
                         const tblStatus = isBlockedObj
                           ? 'Blocked'
-                          : liveStatus === 'RUNNING'
-                            ? currentStep >= 6
-                              ? 'Running'
-                              : 'Pending'
-                            : liveStatus === 'COMPLETED' || metaOk
-                              ? 'Succeeded'
-                              : metaErr
-                                ? 'Failed'
+                          : liveStatus === 'COMPLETED' || metaOk
+                            ? 'Succeeded'
+                            : metaErr
+                              ? 'Failed'
+                              : liveStatus === 'RUNNING' && allPartsLoaded
+                                ? 'Running'
                                 : 'Pending';
                         return {
                           tbl: o.source_fqn,
