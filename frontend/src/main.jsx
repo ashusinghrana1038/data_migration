@@ -1,11 +1,9 @@
-import { MsalProvider } from '@azure/msal-react';
 import { broadcastResponseToMainFrame } from '@azure/msal-browser/redirect-bridge';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { msalInstance } from './auth/msalInstance';
-import { AuthProvider } from './contexts/AuthProvider';
-import { UIProvider } from './contexts/UIProvider';
 import './styles/global.css';
 import './styles/tokens.css';
 
@@ -32,13 +30,9 @@ async function bootstrap() {
 
   createRoot(document.getElementById('root')).render(
     <StrictMode>
-      <UIProvider>
-        <AuthProvider>
-          <MsalProvider instance={msalInstance}>
-            <App />
-          </MsalProvider>
-        </AuthProvider>
-      </UIProvider>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
     </StrictMode>,
   );
 }
