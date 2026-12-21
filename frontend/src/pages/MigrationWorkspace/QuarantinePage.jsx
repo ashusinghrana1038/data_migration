@@ -81,7 +81,9 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
         ),
       );
       enqueueSnackbar(
-        `Quarantine batch for ${record.table_fqn} marked as ${nextStatus}.`,
+        updated?.loaded_to_target
+          ? `Promoted and loaded quarantined rows for ${record.table_fqn} into Databricks target.`
+          : `Quarantine batch for ${record.table_fqn} marked as ${nextStatus}.`,
         { variant: nextStatus === 'PROMOTED' ? 'success' : 'info' },
       );
       if (onRefresh) await onRefresh();
@@ -261,7 +263,15 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
                             disabled={!isHeld || isBusy}
                             onClick={() => handleDecision(rec, 'PROMOTED')}
                           >
-                            Promote
+                            Promote &amp; Load
+                          </button>
+                          <button
+                            type="button"
+                            className="wp-btn wp-btn--secondary wp-btn--sm"
+                            disabled={!isHeld || isBusy}
+                            onClick={() => handleDecision(rec, 'REPROCESS')}
+                          >
+                            Reprocess
                           </button>
                           <button
                             type="button"

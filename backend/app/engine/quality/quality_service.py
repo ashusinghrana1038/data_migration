@@ -1,4 +1,4 @@
-"""Data Quality & Quarantine business logic."""
+"""Data Quality & Quarantine business logic driven by the DQ AI Agent."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.app.core.exceptions import NotFoundError
+from backend.app.connectors.registry import get_connector_registry
+from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.db.models import CanonicalObject, DataQualityRule, Migration, QuarantineRecord
+from backend.app.engine.quality.dq_agent import DQAgent
 
 
 def serialize_rule(r: DataQualityRule) -> dict[str, Any]:
@@ -19,22 +21,28 @@ def serialize_rule(r: DataQualityRule) -> dict[str, Any]:
         if rtype == "UNIQUE"
         else "validity"
     )
-    params = r.params or {}
+    params = dict(r.params or {})
+    rationale = str(params.get("rationale") or "").strip()
+
     if rtype == "NOT_NULL":
         desc = f"{r.column_name} is not null"
-        rationale = "Primary key or non-nullable column requires completeness."
+    elif rtype == "UNIQUE":
+        desc = f"{r.column_name} is unique"
     elif rtype == "REGEX":
         desc = f"{r.column_name} matches {params.get('pattern', 'pattern')}"
-        rationale = "Email/string format validation prevents malformed records."
     elif rtype == "RANGE":
-        desc = f"{r.column_name} >= {params.get('min', 0)}"
-        rationale = "Numeric/amount column must be non-negative."
-    elif rtype == "ALLOWED_VALUES":
+        parts = []
+        if params.get("min") is not None:
+            parts.append(f">= {params['min']}")
+        if params.get("max") is not None:
+            parts.append(f"<= {params['max']}")
+        desc = f"{r.column_name} {' and '.join(parts) if parts else '>= 0'}"
+    elif rtype in {"ALLOWED_VALUES", "ACCEPTED_VALUES"}:
         desc = f"{r.column_name} in {params.get('values', [])}"
-        rationale = "Domain/enum values restricted to allowed set."
+    elif rtype == "MAX_LENGTH":
+        desc = f"length({r.column_name}) <= {params.get('max_length', 255)}"
     else:
         desc = f"{r.column_name} ({rtype})"
-        rationale = "Configured data quality check."
 
     return {
         "id": r.id,
@@ -53,7 +61,10 @@ def serialize_rule(r: DataQualityRule) -> dict[str, Any]:
 
 
 class QualityService:
-    """Service layer for Data Quality rules and Quarantine Zone operations."""
+    """Service layer for AI Data Quality rules and Quarantine Zone operations."""
+
+    def __init__(self, dq_agent: DQAgent | None = None) -> None:
+        self.dq_agent = dq_agent or DQAgent()
 
     @staticmethod
     def _require_migration(migration_id: str, db: Session) -> Migration:
@@ -100,7 +111,7 @@ class QualityService:
         return serialize_rule(rule)
 
     def suggest_rules(self, migration_id: str, db: Session) -> dict[str, Any]:
-        """Auto-suggest DQ rules (NOT_NULL, REGEX, RANGE) from mapped table & column metadata."""
+        """Generate Data Quality rules per table using the AI DQ Agent (no deterministic fallback)."""
         self._require_migration(migration_id, db)
 
         tables = (
@@ -112,41 +123,42 @@ class QualityService:
             )
             .all()
         )
+        eligible_tables = [
+            t
+            for t in tables
+            if (t.compatibility_status or "").upper() not in {"UNSUPPORTED", "MANUAL", "SKIPPED"}
+        ]
         existing = {
-            (r.table_fqn, r.column_name.upper(), r.rule_type)
+            (r.table_fqn.upper(), r.column_name.upper(), r.rule_type.upper())
             for r in db.query(DataQualityRule).filter(DataQualityRule.migration_id == migration_id).all()
         }
 
         created: list[DataQualityRule] = []
-        for tbl in tables:
-            for col in (tbl.target_schema or {}).get("columns", []):
-                col_name = str(col.get("name", ""))
-                col_upper = col_name.upper()
-                if not col_name:
+        for tbl in eligible_tables:
+            cols = (tbl.target_schema or {}).get("columns", [])
+            row_count = int((tbl.source_schema or {}).get("row_count", 0))
+            agent_rules = self.dq_agent.generate_rules_for_table(
+                source_fqn=tbl.source_fqn,
+                target_fqn=tbl.target_fqn,
+                columns=cols,
+                row_count=row_count,
+            )
+            for spec in agent_rules:
+                key = (tbl.source_fqn.upper(), spec["column_name"].upper(), spec["rule_type"].upper())
+                if key in existing:
                     continue
-                candidates: list[tuple[str, dict[str, Any], str]] = []
-                if col.get("is_primary_key") or col.get("nullable") is False:
-                    candidates.append(("NOT_NULL", {}, "ERROR"))
-                if "EMAIL" in col_upper:
-                    candidates.append(("REGEX", {"pattern": r"^[^@\s]+@[^@\s]+\.[^@\s]+$"}, "WARNING"))
-                if any(k in col_upper for k in ("AMOUNT", "PRICE", "TOTAL", "QUANTITY", "AGE")):
-                    candidates.append(("RANGE", {"min": 0}, "WARNING"))
-
-                for rtype, params, action in candidates:
-                    key = (tbl.source_fqn.upper(), col_upper, rtype)
-                    if key not in existing:
-                        existing.add(key)
-                        rule = DataQualityRule(
-                            migration_id=migration_id,
-                            table_fqn=tbl.source_fqn.upper(),
-                            column_name=col_name,
-                            rule_type=rtype,
-                            params=params,
-                            action=action,
-                            enabled=True,
-                        )
-                        db.add(rule)
-                        created.append(rule)
+                existing.add(key)
+                rule = DataQualityRule(
+                    migration_id=migration_id,
+                    table_fqn=tbl.source_fqn.upper(),
+                    column_name=spec["column_name"],
+                    rule_type=spec["rule_type"],
+                    params=spec["params"],
+                    action=spec["action"],
+                    enabled=True,
+                )
+                db.add(rule)
+                created.append(rule)
 
         db.commit()
         for r in created:
@@ -176,6 +188,36 @@ class QualityService:
         db.delete(rule)
         db.commit()
 
+    def ingest_quarantine_results(
+        self,
+        migration_id: str,
+        spark_results: list[dict[str, Any]],
+        source_by_target: dict[str, str],
+        db: Session,
+    ) -> int:
+        """Persist quarantined batch summaries emitted by transform_and_stage.py."""
+        ingested = 0
+        for res in spark_results:
+            bad_rows = int(res.get("bad_rows") or 0)
+            if bad_rows <= 0:
+                continue
+            target_fqn = str(res.get("target_table_fqn") or "")
+            source_fqn = source_by_target.get(target_fqn.lower(), target_fqn).upper()
+            rec = QuarantineRecord(
+                migration_id=migration_id,
+                table_fqn=source_fqn,
+                rows_read=int(res.get("rows_read") or 0),
+                good_rows=int(res.get("good_rows") or 0),
+                bad_rows=bad_rows,
+                quarantine_uri=res.get("quarantine_uri"),
+                status="HELD",
+            )
+            db.add(rec)
+            ingested += 1
+        if ingested > 0:
+            db.commit()
+        return ingested
+
     def list_quarantine(self, migration_id: str, db: Session) -> list[dict[str, Any]]:
         self._require_migration(migration_id, db)
         records = (
@@ -198,13 +240,81 @@ class QualityService:
             for q in records
         ]
 
-    def promote_quarantine(
+    def _promote_from_quarantine_uri(
+        self,
+        migration: Migration,
+        rec: QuarantineRecord,
+        db: Session,
+    ) -> bool:
+        """Append ONLY quarantined Parquet rows into the target Delta table via COPY INTO."""
+        if not rec.quarantine_uri:
+            return False
+        uri = rec.quarantine_uri.strip()
+        if "://" not in uri and not uri.startswith("/"):
+            raise ValidationError(
+                f"Quarantine URI '{uri}' is relative (written before the abfss:// fix). "
+                "Please re-run the migration so quarantined rows are saved to an absolute storage URI."
+            )
+        obj = (
+            db.query(CanonicalObject)
+            .filter(
+                CanonicalObject.migration_id == migration.id,
+                CanonicalObject.object_type == "table",
+                CanonicalObject.source_fqn == rec.table_fqn,
+            )
+            .first()
+        )
+        if obj is None or not obj.target_fqn:
+            return False
+        dst = get_connector_registry().get_destination(migration.destination_type)
+        try:
+            import io
+            from backend.app.engine.execution.job_dispatcher import JobDispatcher
+
+            adapters = JobDispatcher().get_adapters(migration)
+            dst.connect(migration.destination_config, adapters.secrets)
+            source_uri = uri
+            volume_path = getattr(adapters.compute, "config_volume_path", "") or ""
+            if uri.startswith(("abfss://", "wasbs://", "s3://", "gs://")) and volume_path and hasattr(dst, "_client"):
+                parquet_files = [
+                    p for p in adapters.storage.list_objects(uri) if p.lower().endswith(".parquet")
+                ]
+                if not parquet_files:
+                    raise ValidationError(f"No Parquet files found under quarantine URI '{uri}'.")
+                volume_dir = f"{volume_path.rstrip('/')}/quarantine_promote/{rec.id}"
+                for p in parquet_files:
+                    data = adapters.storage.read_bytes(p)
+                    filename = p.rsplit("/", 1)[-1]
+                    dst._client.files.upload(
+                        f"{volume_dir}/{filename}",
+                        io.BytesIO(data),
+                        overwrite=True,
+                    )
+                source_uri = volume_dir
+            if hasattr(dst, "_execute_sql"):
+                sql = (
+                    f"COPY INTO {obj.target_fqn} "
+                    f"FROM '{source_uri}' "
+                    f"FILEFORMAT = PARQUET "
+                    f"COPY_OPTIONS ('mergeSchema' = 'false')"
+                )
+                dst._execute_sql(sql)
+                return True
+        finally:
+            try:
+                dst.close()
+            except Exception:
+                pass
+        return False
+
+    def decide_quarantine(
         self,
         migration_id: str,
         record_id: str,
-        status_value: str,
+        decision: str,
         db: Session,
     ) -> dict[str, Any]:
+        migration = self._require_migration(migration_id, db)
         rec = (
             db.query(QuarantineRecord)
             .filter(QuarantineRecord.id == record_id, QuarantineRecord.migration_id == migration_id)
@@ -212,11 +322,25 @@ class QualityService:
         )
         if rec is None:
             raise NotFoundError(f"Quarantine record '{record_id}' not found.")
-        rec.status = status_value.upper()
+
+        action = (decision or "").strip().upper()
+        if action not in {"PROMOTED", "ACCEPT", "REPROCESS", "DISCARD", "DISCARDED"}:
+            raise ValidationError(f"Unsupported quarantine decision '{decision}'.")
+
+        loaded_to_target = False
+        if action in {"PROMOTED", "ACCEPT"}:
+            loaded_to_target = self._promote_from_quarantine_uri(migration, rec, db)
+            rec.status = "PROMOTED"
+        elif action == "REPROCESS":
+            rec.status = "REPROCESSED"
+        else:
+            rec.status = "DISCARDED"
+
         db.commit()
         db.refresh(rec)
         return {
             "id": rec.id,
             "table_fqn": rec.table_fqn,
             "status": rec.status,
+            "loaded_to_target": loaded_to_target,
         }
