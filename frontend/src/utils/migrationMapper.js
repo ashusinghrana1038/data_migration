@@ -28,7 +28,7 @@ export function mapBackendStepToUiStep(status, currentStep) {
   const lifecycle = (status || 'CREATED').toUpperCase();
   const stepNum = Number(currentStep || 1);
 
-  if (lifecycle === 'COMPLETED' || stepNum >= 9) return { uiStep: 9, completedStep: 9, activeStep: '9' };
+  if (lifecycle === 'COMPLETED' || lifecycle === 'COMPLETED_WITH_WARNINGS' || stepNum >= 9) return { uiStep: 9, completedStep: 9, activeStep: '9' };
   if (lifecycle === 'VALIDATING' || stepNum === 8) return { uiStep: 8, completedStep: 7, activeStep: '8' };
   if (stepNum === 7) return { uiStep: 7, completedStep: 6, activeStep: '7' };
   if (lifecycle === 'RUNNING' || lifecycle === 'APPROVED' || stepNum === 6) return { uiStep: 6, completedStep: 5, activeStep: '6' };
@@ -47,7 +47,7 @@ export function mapBackendMigrationToUi(m) {
   const { uiStep, completedStep, activeStep } = mapBackendStepToUiStep(lifecycle, currentStep);
 
   let progress = 0;
-  if (lifecycle === 'COMPLETED') progress = 100;
+  if (lifecycle === 'COMPLETED' || lifecycle === 'COMPLETED_WITH_WARNINGS') progress = 100;
   else if (lifecycle === 'FAILED' || lifecycle === 'CANCELLED') progress = Math.min(100, Math.round((uiStep / 9) * 100));
   else if (lifecycle === 'PLANNING') progress = 45;
   else if (lifecycle === 'APPROVED') progress = 55;
@@ -67,7 +67,7 @@ export function mapBackendMigrationToUi(m) {
     lifecycle,
     progress,
     tables: scopeTablesCount,
-    eta: lifecycle === 'COMPLETED' ? 'Done' : lifecycle === 'RUNNING' ? 'In progress' : '—',
+    eta: lifecycle === 'COMPLETED' || lifecycle === 'COMPLETED_WITH_WARNINGS' ? 'Done' : lifecycle === 'RUNNING' ? 'In progress' : '—',
     owner: 'Platform User',
     updated: formatRelativeTime(m.updated_at || m.created_at),
     sourceConnection: m.source_config?.account || m.source_config?.host || srcLabel,

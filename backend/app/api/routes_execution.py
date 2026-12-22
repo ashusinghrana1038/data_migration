@@ -88,8 +88,19 @@ def get_migration_status(migration_id: str, db: Session = Depends(get_db)) -> di
         else:
             tables_pending += 1
 
-    waves_completed = sum(1 for w in waves if (w.status or "").upper() in {"COMPLETED", "SUCCEEDED"})
-    waves_running = sum(1 for w in waves if (w.status or "").upper() in {"RUNNING", "IN_PROGRESS"})
+    waves_completed = 0
+    waves_running = 0
+    for w in waves:
+        w_tables = [t for t in (w.tables or []) if t in by_table]
+        w_status = (w.status or "").upper()
+        if w_status in {"COMPLETED", "SUCCEEDED"} or (
+            w_tables and all(by_table[t] and all(p.status == "LOADED" for p in by_table[t]) for t in w_tables)
+        ):
+            waves_completed += 1
+        elif w_status in {"RUNNING", "IN_PROGRESS"} or (
+            w_tables and any(any(p.status in {"RUNNING", "STAGED"} for p in by_table[t]) for t in w_tables)
+        ):
+            waves_running += 1
     waves_pending = max(0, len(waves) - waves_completed - waves_running)
 
     blocked_objects = (

@@ -61,7 +61,11 @@ export function ConfigureWizardPage({
   const [dstTokenRef, setDstTokenRef] = useState(
     migration?.destination_config?.token || '',
   );
-  const [dstCatalog, setDstCatalog] = useState(migration?.destination_config?.catalog || '');
+  const [dstCatalog, setDstCatalog] = useState(
+    migration?.destination_config?.database || migration?.destination_config?.catalog || '',
+  );
+  const [dstDatabases, setDstDatabases] = useState([]);
+  const [dstDatabasesLoading, setDstDatabasesLoading] = useState(false);
   const [dstWarehouseId, setDstWarehouseId] = useState(
     migration?.destination_config?.sql_warehouse_id || '',
   );
@@ -100,7 +104,37 @@ export function ConfigureWizardPage({
     }
     setDestinationConnectionId(conn.id);
     setDestType(conn.connector_type || 'databricks');
+    const cfg = conn.config || {};
+    setDstCatalog(cfg.database || cfg.catalog || '');
+    setDstDatabases([]);
   }, []);
+
+  useEffect(() => {
+    if (!destinationConnectionId) return undefined;
+    let cancelled = false;
+    setDstDatabasesLoading(true);
+    (async () => {
+      try {
+        const res = await migrationApi.listConnectorDatabases(destinationConnectionId, {
+          skipLoader: true,
+        });
+        if (!cancelled) {
+          const list = Array.isArray(res?.databases) ? res.databases : [];
+          setDstDatabases(list);
+          if (!dstCatalog && res?.default) {
+            setDstCatalog(res.default);
+          }
+        }
+      } catch {
+        if (!cancelled) setDstDatabases([]);
+      } finally {
+        if (!cancelled) setDstDatabasesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [destinationConnectionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,11 +154,11 @@ export function ConfigureWizardPage({
   }, []);
 
   const savedSourceConnectors = useMemo(
-    () => availableConnectors.filter((c) => c.role === 'source' || c.role === 'both'),
+    () => availableConnectors,
     [availableConnectors],
   );
   const savedDestConnectors = useMemo(
-    () => availableConnectors.filter((c) => c.role === 'destination' || c.role === 'both'),
+    () => availableConnectors,
     [availableConnectors],
   );
 
@@ -267,7 +301,11 @@ export function ConfigureWizardPage({
     const destConfig = {
       ...(dstHost ? { host: dstHost } : {}),
       ...(dstTokenRef ? { token: dstTokenRef } : {}),
-      ...(dstCatalog ? { catalog: dstCatalog } : {}),
+      ...(dstCatalog
+        ? destType === 'snowflake'
+          ? { database: dstCatalog }
+          : { catalog: dstCatalog }
+        : {}),
       ...(dstWarehouseId ? { sql_warehouse_id: dstWarehouseId } : {}),
     };
 
@@ -278,7 +316,13 @@ export function ConfigureWizardPage({
       source_config: sourceConnectionId
         ? (sourceDb ? { database: sourceDb } : {})
         : sourceConfig,
-      destination_config: destinationConnectionId ? {} : destConfig,
+      destination_config: destinationConnectionId
+        ? dstCatalog
+          ? destType === 'snowflake'
+            ? { database: dstCatalog }
+            : { catalog: dstCatalog }
+          : {}
+        : destConfig,
       scope: {
         database: sourceDb,
         schemas: parsedSchemas,
@@ -647,6 +691,34 @@ export function ConfigureWizardPage({
                     </option>
                   ))}
                 </select>
+                {destinationConnectionId && (
+                  <div style={{ marginTop: 10 }}>
+                    <label className="input-field__label" htmlFor="dst-target-db">
+                      {destType === 'snowflake' ? 'Target Database' : 'Target Catalog'}
+                    </label>
+                    <input
+                      id="dst-target-db"
+                      className="wp-input"
+                      list="dst-target-db-list"
+                      placeholder={
+                        dstDatabasesLoading
+                          ? 'Loading...'
+                          : destType === 'snowflake'
+                            ? 'Select or type new database (e.g. DEPAI_TARGET)'
+                            : 'Select or type new catalog (e.g. dep_dev_databricks)'
+                      }
+                      value={dstCatalog}
+                      onChange={(e) => setDstCatalog(e.target.value)}
+                    />
+                    {dstDatabases.length > 0 && (
+                      <datalist id="dst-target-db-list">
+                        {dstDatabases.map((dbName) => (
+                          <option key={dbName} value={dbName} />
+                        ))}
+                      </datalist>
+                    )}
+                  </div>
+                )}
               </div>
               {!destinationConnectionId && (
                 <>
@@ -672,8 +744,16 @@ export function ConfigureWizardPage({
                       <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
                     </div>
                     <div>
-                      <label className="input-field__label" htmlFor="dst-cat">Catalog (optional)</label>
-                      <input id="dst-cat" className="wp-input" placeholder="e.g. dep_dev_databricks" value={dstCatalog} onChange={(e) => setDstCatalog(e.target.value)} />
+                      <label className="input-field__label" htmlFor="dst-cat">
+                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog (optional)'}
+                      </label>
+                      <input
+                        id="dst-cat"
+                        className="wp-input"
+                        placeholder={destType === 'snowflake' ? 'e.g. DEPAI_TARGET' : 'e.g. dep_dev_databricks'}
+                        value={dstCatalog}
+                        onChange={(e) => setDstCatalog(e.target.value)}
+                      />
                     </div>
                     <div>
                       <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>

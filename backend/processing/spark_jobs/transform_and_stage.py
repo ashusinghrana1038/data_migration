@@ -1,77 +1,27 @@
-"""Pathway-agnostic PySpark distributed job for Step 7 (transform/mask/stage) & Step 8 (load)."""
+"""Thin pathway-agnostic PySpark batch job entrypoint for Step 6 (transform/DQ/stage/load)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Any
+
+_SCRIPT_PATH = globals().get("__file__") or globals().get("filename")
+_JOB_DIR = str(Path(_SCRIPT_PATH).resolve().parent) if _SCRIPT_PATH else str(Path.cwd())
+if _JOB_DIR not in sys.path:
+    sys.path.insert(0, _JOB_DIR)
+
+from metadata import apply_deferred_metadata
+from quality import apply_quality_rules
+from transforms import apply_column_transforms
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logging.getLogger("py4j").setLevel(logging.WARNING)
 logging.getLogger("py4j.java_gateway").setLevel(logging.WARNING)
 log = logging.getLogger("dep_migrator_spark")
-
-
-def apply_column_transforms(df: Any, column_mappings: list[dict[str, Any]]) -> Any:
-    """Normalize column casing and apply target type casts in PySpark."""
-    from pyspark.sql import functions as F
-
-    df = df.toDF(*[c.lower() for c in df.columns])
-
-    for col_spec in column_mappings:
-        col_name = col_spec["name"].lower()
-        target_type = col_spec.get("target_type")
-        if col_name in df.columns and target_type:
-            df = df.withColumn(col_name, F.col(col_name).cast(target_type))
-    return df
-
-
-def apply_quality_rules(df: Any, dq_rules: list[dict[str, Any]]) -> tuple[Any, Any]:
-    """Split DataFrame into (good_df, bad_df) based on active DataQualityRules."""
-    if not dq_rules:
-        return df, None
-    from pyspark.sql import functions as F
-
-    good_cond = F.lit(True)
-    helper_cols: list[str] = []
-    for idx, r in enumerate(dq_rules):
-        if r.get("action", "QUARANTINE").upper() not in {"QUARANTINE", "ERROR"}:
-            continue
-        col_name = str(r.get("column_name", "")).lower()
-        if col_name not in df.columns:
-            continue
-        rtype = r.get("rule_type", "").upper()
-        params = r.get("params") or {}
-        c = F.col(col_name)
-        if rtype == "NOT_NULL":
-            good_cond = good_cond & c.isNotNull()
-        elif rtype == "REGEX" and params.get("pattern"):
-            good_cond = good_cond & (c.isNull() | c.cast("string").rlike(str(params["pattern"])))
-        elif rtype == "RANGE":
-            if params.get("min") is not None:
-                good_cond = good_cond & (c.isNull() | (c >= params["min"]))
-            if params.get("max") is not None:
-                good_cond = good_cond & (c.isNull() | (c <= params["max"]))
-        elif rtype in {"ALLOWED_VALUES", "ACCEPTED_VALUES"} and isinstance(params.get("values"), list):
-            good_cond = good_cond & (c.isNull() | c.isin(params["values"]))
-        elif rtype == "MAX_LENGTH" and params.get("max_length") is not None:
-            good_cond = good_cond & (c.isNull() | (F.length(c.cast("string")) <= int(params["max_length"])))
-        elif rtype == "UNIQUE":
-            from pyspark.sql.window import Window
-
-            helper_col = f"__dq_uniq_{idx}"
-            df = df.withColumn(helper_col, F.count("*").over(Window.partitionBy(col_name)))
-            helper_cols.append(helper_col)
-            good_cond = good_cond & (c.isNull() | (F.col(helper_col) == 1))
-
-    good_df = df.filter(good_cond)
-    bad_df = df.filter(~good_cond)
-    if helper_cols:
-        good_df = good_df.drop(*helper_cols)
-        bad_df = bad_df.drop(*helper_cols)
-    return good_df, bad_df
 
 
 def run_transform_and_stage(
@@ -85,7 +35,7 @@ def run_transform_and_stage(
     dq_rules: list[dict[str, Any]] | None = None,
     quarantine_uri: str | None = None,
 ) -> dict[str, Any]:
-    """Read staged Parquet files, apply DQ/quarantine, write staging/Delta, and log progress."""
+    """Read staged Parquet files, apply transforms/DQ, write staging/Delta, and return summary."""
     log.info("Reading %d staged Parquet file(s) for %s: %s", len(input_uris), target_table_fqn, input_uris)
     df = spark.read.parquet(*input_uris)
     transformed = apply_column_transforms(df, column_mappings)
@@ -150,51 +100,22 @@ def main() -> None:
         len(manifest.get("items", [])),
     )
 
-    results = []
-    for item in manifest.get("items", []):
-        write_delta = destination_type == "databricks"
-        res = run_transform_and_stage(
+    results = [
+        run_transform_and_stage(
             spark=spark,
             input_uris=item["staging_uris"],
             target_table_fqn=item["target_fqn"],
             column_mappings=item.get("column_mappings", []),
             staging_uri=item.get("transformed_staging_uri"),
-            write_delta=write_delta,
+            write_delta=(destination_type == "databricks"),
             overwrite=bool(item.get("overwrite", False)),
             dq_rules=item.get("dq_rules", []),
             quarantine_uri=item.get("quarantine_uri"),
         )
-        results.append(res)
+        for item in manifest.get("items", [])
+    ]
 
-    metadata_results = []
-    for meta in manifest.get("deferred_metadata", []):
-        stmts = meta.get("statements") or []
-        target_fqn = meta.get("target_fqn") or meta.get("source_fqn")
-        obj_type = meta.get("object_type", "object")
-        try:
-            for stmt in stmts:
-                if stmt and stmt.strip():
-                    spark.sql(stmt)
-            log.info("Applied %s metadata: %s", obj_type, target_fqn)
-            metadata_results.append(
-                {
-                    "object_type": obj_type,
-                    "source_fqn": meta.get("source_fqn"),
-                    "target_fqn": target_fqn,
-                    "status": "SUCCEEDED",
-                }
-            )
-        except Exception as exc:
-            log.error("Failed metadata %s (%s): %s", target_fqn, obj_type, exc)
-            metadata_results.append(
-                {
-                    "object_type": obj_type,
-                    "source_fqn": meta.get("source_fqn"),
-                    "target_fqn": target_fqn,
-                    "status": "FAILED",
-                    "error": str(exc),
-                }
-            )
+    metadata_results = apply_deferred_metadata(spark, manifest.get("deferred_metadata", []))
 
     out_path = Path(args.results_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

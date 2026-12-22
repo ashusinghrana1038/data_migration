@@ -49,11 +49,18 @@ _registry = ConnectorRegistry()
 
 def get_connector_registry() -> ConnectorRegistry:
     """Return the global ConnectorRegistry with built-in connectors registered."""
-    from backend.app.connectors.databricks.connector import DatabricksDestinationConnector
-    from backend.app.connectors.snowflake.connector import SnowflakeSourceConnector
+    from backend.app.connectors.databricks.destination_connector import DatabricksDestinationConnector
+    from backend.app.connectors.databricks.source_connector import DatabricksSourceConnector
+    from backend.app.connectors.snowflake.destination_connector import SnowflakeDestinationConnector
+    from backend.app.connectors.snowflake.source_connector import SnowflakeSourceConnector
 
-    if "snowflake" not in _registry.list_registered()["sources"]:
+    registered = _registry.list_registered()
+    if "snowflake" not in registered["sources"]:
         _registry.register_source("snowflake", SnowflakeSourceConnector)
-    if "databricks" not in _registry.list_registered()["destinations"]:
+    if "databricks" not in registered["sources"]:
+        _registry.register_source("databricks", DatabricksSourceConnector)
+    if "databricks" not in registered["destinations"]:
         _registry.register_destination("databricks", DatabricksDestinationConnector)
+    if "snowflake" not in registered["destinations"]:
+        _registry.register_destination("snowflake", SnowflakeDestinationConnector)
     return _registry

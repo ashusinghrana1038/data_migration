@@ -255,12 +255,14 @@ class QualityService:
                 f"Quarantine URI '{uri}' is relative (written before the abfss:// fix). "
                 "Please re-run the migration so quarantined rows are saved to an absolute storage URI."
             )
+        from sqlalchemy import func
+
         obj = (
             db.query(CanonicalObject)
             .filter(
                 CanonicalObject.migration_id == migration.id,
                 CanonicalObject.object_type == "table",
-                CanonicalObject.source_fqn == rec.table_fqn,
+                func.upper(CanonicalObject.source_fqn) == rec.table_fqn.upper(),
             )
             .first()
         )
@@ -273,6 +275,11 @@ class QualityService:
 
             adapters = JobDispatcher().get_adapters(migration)
             dst.connect(migration.destination_config, adapters.secrets)
+
+            if migration.destination_type.lower() == "snowflake":
+                dst.load_data(obj.target_fqn, [uri], adapters.storage)
+                return True
+
             source_uri = uri
             volume_path = getattr(adapters.compute, "config_volume_path", "") or ""
             if uri.startswith(("abfss://", "wasbs://", "s3://", "gs://")) and volume_path and hasattr(dst, "_client"):

@@ -46,13 +46,22 @@ class CompatibilityEngine:
         # Replace previous canonical objects if re-running discovery
         db.query(CanonicalObject).filter(CanonicalObject.migration_id == migration.id).delete()
 
-        target_catalog = migration.destination_config.get("catalog", "main")
+        target_catalog = (
+            migration.destination_config.get("database")
+            or migration.destination_config.get("catalog")
+            or "main"
+        )
         source_db = (raw_metadata.get("databases") or ["default"])[0]
+        is_snowflake_target = (migration.destination_type or "").lower() == "snowflake"
         created: list[CanonicalObject] = []
 
         # 1. Schemas
         for schema_name in raw_metadata.get("schemas", []):
-            target_schema_name = f"{source_db.lower()}__{schema_name.lower()}"
+            target_schema_name = (
+                schema_name.upper()
+                if is_snowflake_target
+                else f"{source_db.lower()}__{schema_name.lower()}"
+            )
             obj = CanonicalObject(
                 migration_id=migration.id,
                 object_type="schema",
@@ -72,8 +81,12 @@ class CompatibilityEngine:
             db_part = parts[0] if len(parts) >= 3 else source_db
             schema_part = parts[1] if len(parts) >= 2 else "default"
             table_part = parts[-1]
-            target_schema_name = f"{db_part.lower()}__{schema_part.lower()}"
-            tgt_fqn = f"{target_catalog}.{target_schema_name}.{table_part.lower()}"
+            target_schema_name = (
+                schema_part.upper()
+                if is_snowflake_target
+                else f"{db_part.lower()}__{schema_part.lower()}"
+            )
+            tgt_fqn = f"{target_catalog}.{target_schema_name}.{table_part.upper() if is_snowflake_target else table_part.lower()}"
 
             (
                 enriched_cols,
@@ -118,8 +131,12 @@ class CompatibilityEngine:
             db_part = parts[0] if len(parts) >= 3 else source_db
             schema_part = parts[1] if len(parts) >= 2 else "default"
             view_part = parts[-1]
-            target_schema_name = f"{db_part.lower()}__{schema_part.lower()}"
-            tgt_fqn = f"{target_catalog}.{target_schema_name}.{view_part.lower()}"
+            target_schema_name = (
+                schema_part.upper()
+                if is_snowflake_target
+                else f"{db_part.lower()}__{schema_part.lower()}"
+            )
+            tgt_fqn = f"{target_catalog}.{target_schema_name}.{view_part.upper() if is_snowflake_target else view_part.lower()}"
 
             translated_sql, sql_warnings = pathway.translate_sql(view.get("definition_sql", ""))
             if translated_sql:

@@ -170,6 +170,15 @@ class AzureComputeAdapter(ComputeAdapter):
         remote_script = f"{ws_dir}/transform_and_stage.py"
 
         local_script = Path(script_path)
+        for helper_name in ("transforms.py", "quality.py", "metadata.py"):
+            helper_file = local_script.parent / helper_name
+            if helper_file.exists():
+                ws.workspace.upload(
+                    f"{ws_dir}/{helper_name}",
+                    io.BytesIO(helper_file.read_bytes()),
+                    format=ImportFormat.AUTO,
+                    overwrite=True,
+                )
         ws.workspace.upload(
             remote_script,
             io.BytesIO(local_script.read_bytes()),

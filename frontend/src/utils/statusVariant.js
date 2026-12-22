@@ -1,6 +1,7 @@
 export function getMigrationStatusVariant(status) {
   const s = (status || '').toLowerCase();
   if (s.includes('running') || s.includes('loading') || s.includes('validating')) return 'info';
+  if (s.includes('warning') || s.includes('completed_with_warnings')) return 'warning';
   if (
     s.includes('completed') ||
     s.includes('approved') ||

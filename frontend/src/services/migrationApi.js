@@ -119,6 +119,13 @@ export const migrationApi = {
     return res.data;
   },
 
+  async listConnectorDatabases(connectorId, options = {}) {
+    const res = await migratorHttp.get(`/connectors/${connectorId}/databases`, {
+      skipLoader: options.skipLoader ?? true,
+    });
+    return res.data;
+  },
+
   // 2. Migration Configuration & History
   async createMigration(payload) {
     const res = await migratorHttp.post('/migrations', payload);
