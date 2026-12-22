@@ -96,7 +96,31 @@ def browse_source_catalog(payload: dict, db: Session = Depends(get_db)) -> dict:
                     return res
                 cur.execute(f"SHOW TABLES IN {database}.{schema}")
                 tbls = [row[1] for row in cur.fetchall() if len(row) > 1]
-                return {"databases": [database], "schemas": [schema], "tables": tbls}
+                res = {"databases": [database], "schemas": [schema], "tables": tbls}
+                _CATALOG_CACHE[cache_key] = (time.monotonic(), res)
+                return res
+        if source_type == "databricks":
+            if not database:
+                _, rows = src._execute_sql("SHOW CATALOGS")
+                dbs = [str(r[0]) for r in rows if r and r[0]]
+                res = {"databases": dbs, "schemas": [], "tables": []}
+                _CATALOG_CACHE[cache_key] = (time.monotonic(), res)
+                return res
+            if not schema:
+                _, rows = src._execute_sql(f"SHOW SCHEMAS IN `{database}`")
+                schs = [
+                    str(r[0])
+                    for r in rows
+                    if r and r[0] and str(r[0]).lower() != "information_schema"
+                ]
+                res = {"databases": [database], "schemas": schs, "tables": []}
+                _CATALOG_CACHE[cache_key] = (time.monotonic(), res)
+                return res
+            _, rows = src._execute_sql(f"SHOW TABLES IN `{database}`.`{schema}`")
+            tbls = [str(r[1]) for r in rows if r and len(r) > 1 and r[1]]
+            res = {"databases": [database], "schemas": [schema], "tables": tbls}
+            _CATALOG_CACHE[cache_key] = (time.monotonic(), res)
+            return res
         res = src.discover({"database": database, "schemas": [schema] if schema else []})
         return {
             "databases": res.databases,

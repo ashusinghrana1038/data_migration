@@ -176,13 +176,51 @@ export function MigrationOverviewPage({ migration, onNavigate, onRefresh }) {
         </div>
       </div>
 
-      {active.error_message && (
-        <div className="wp-banner wp-banner--error">
-          <div>
-            <strong>Error:</strong> {active.error_message}
+      {active.error_message && (() => {
+        const isWarning =
+          (active.status || '').toUpperCase() === 'COMPLETED_WITH_WARNINGS' ||
+          (active.error_message || '').toLowerCase().startsWith('completed with warnings');
+        return (
+          <div
+            className={`wp-banner ${isWarning ? 'wp-banner--warning' : 'wp-banner--error'}`}
+            style={
+              isWarning
+                ? {
+                    background: '#fffbeb',
+                    borderColor: '#fde68a',
+                    color: '#92400e',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-start',
+                    textAlign: 'left',
+                    gap: 10,
+                  }
+                : {
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-start',
+                    textAlign: 'left',
+                    gap: 10,
+                  }
+            }
+          >
+            {isWarning ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#b45309" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#b91c1c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            )}
+            <div>{active.error_message}</div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 9-step horizontal workflow */}
       <section className="wp-card">

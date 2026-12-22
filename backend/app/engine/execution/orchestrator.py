@@ -154,32 +154,44 @@ class MigrationOrchestrator:
             migration.current_step = 8
             db.commit()
             val_results = self.validator.validate_migration(migration, db)
-            any_failed = any(r.status == ValidationStatus.FAIL.value for r in val_results)
+            any_val_failed = any(r.status == ValidationStatus.FAIL.value for r in val_results)
+            from backend.app.db.models import QuarantineRecord
 
-            # Step 9: Completion
+            held_quarantine_count = (
+                db.query(QuarantineRecord)
+                .filter(
+                    QuarantineRecord.migration_id == migration.id,
+                    QuarantineRecord.status == "HELD",
+                )
+                .count()
+            )
+            has_warnings = any_val_failed or held_quarantine_count > 0
+
+            # Step 9: Completion (execution succeeded; validation/quarantine issues are warnings)
             migration.current_step = 9
-            if any_failed:
-                migration.status = MigrationStatus.FAILED.value
-                migration.error_message = "One or more validation checks failed."
-                if wave is not None:
-                    wave.status = "FAILED"
-                else:
-                    db.query(MigrationWave).filter(MigrationWave.migration_id == migration.id).update(
-                        {"status": "FAILED"}
-                    )
+            if has_warnings:
+                migration.status = MigrationStatus.COMPLETED_WITH_WARNINGS.value
+                reasons = []
+                if any_val_failed:
+                    reasons.append("one or more validation checks flagged")
+                if held_quarantine_count > 0:
+                    reasons.append(f"{held_quarantine_count} quarantine batch(es) held")
+                migration.error_message = "Completed with warnings: " + ", ".join(reasons) + "."
             else:
                 migration.status = MigrationStatus.COMPLETED.value
-                if wave is not None:
-                    wave.status = "COMPLETED"
-                else:
-                    db.query(MigrationWave).filter(MigrationWave.migration_id == migration.id).update(
-                        {"status": "COMPLETED"}
-                    )
+                migration.error_message = None
+
+            if wave is not None:
+                wave.status = "COMPLETED"
+            else:
+                db.query(MigrationWave).filter(MigrationWave.migration_id == migration.id).update(
+                    {"status": "COMPLETED"}
+                )
             self._log(
                 db,
                 migration.id,
                 9,
-                "ERROR" if any_failed else "INFO",
+                "WARNING" if has_warnings else "INFO",
                 f"Migration finished with status '{migration.status}'.",
             )
             db.commit()
@@ -432,13 +444,27 @@ class MigrationOrchestrator:
                         if uris
                         else f"{staging_prefix}/{table_fqn.replace('.', '/')}/quarantine"
                     )
+                    raw_cols = obj.target_schema.get("columns", [])
+                    if migration.destination_type.lower() == "snowflake":
+                        from backend.app.pathways.databricks_to_snowflake.dialect import (
+                            to_spark_cast_type,
+                        )
+
+                        col_mappings = [
+                            {**c, "spark_type": to_spark_cast_type(str(c.get("target_type") or ""))}
+                            if c.get("target_type")
+                            else c
+                            for c in raw_cols
+                        ]
+                    else:
+                        col_mappings = raw_cols
                     spark_batch_items.append(
                         {
                             "table_fqn": table_fqn,
                             "target_fqn": obj.target_fqn,
                             "staging_uris": uris,
                             "transformed_staging_uri": transformed_uri,
-                            "column_mappings": obj.target_schema.get("columns", []),
+                            "column_mappings": col_mappings,
                             "dq_rules": [
                                 {"column_name": r.column_name, "rule_type": r.rule_type, "params": r.params, "action": r.action}
                                 for r in dq_rows
@@ -475,7 +501,10 @@ class MigrationOrchestrator:
                         table_fqn=table_fqn,
                     )
 
-        if use_spark_batch and (spark_batch_items or deferred_metadata):
+        is_snowflake_target = migration.destination_type.lower() == "snowflake"
+        spark_deferred_metadata = [] if is_snowflake_target else (deferred_metadata or [])
+
+        if use_spark_batch and (spark_batch_items or spark_deferred_metadata):
             migration.current_step = 6
             db.commit()
             try:
@@ -489,7 +518,7 @@ class MigrationOrchestrator:
                             "source_type": migration.source_type,
                             "destination_type": migration.destination_type,
                             "items": spark_batch_items,
-                            "deferred_metadata": deferred_metadata or [],
+                            "deferred_metadata": spark_deferred_metadata,
                         }
                     },
                 )
@@ -499,6 +528,20 @@ class MigrationOrchestrator:
                     pm.status = PartitionStatus.LOADED.value
                     pm.error_message = None
                 db.commit()
+                if is_snowflake_target and deferred_metadata and hasattr(dst, "_execute_sql"):
+                    applied = 0
+                    for meta in deferred_metadata:
+                        for stmt in meta.get("statements") or []:
+                            if stmt and stmt.strip():
+                                dst._execute_sql(stmt)
+                                applied += 1
+                    self._log(
+                        db,
+                        migration.id,
+                        6,
+                        "INFO",
+                        f"Applied {applied} metadata statement(s) on Snowflake target.",
+                    )
                 spark_results = (run_info.get("results") or {}).get("results") or []
                 if spark_results:
                     from backend.app.engine.quality.quality_service import QualityService

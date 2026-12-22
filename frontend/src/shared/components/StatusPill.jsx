@@ -3,6 +3,9 @@ import { cn } from '../../utils/classNames';
 
 function toTitleCase(value) {
   if (typeof value !== 'string') return value;
+  const upper = value.trim().toUpperCase();
+  if (upper === 'COMPLETED_WITH_WARNINGS') return 'Completed with warning';
+  if (upper === 'COMPLETED') return 'Completed';
   return value.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 }
 

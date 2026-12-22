@@ -400,7 +400,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                     { id: 'All', dot: null },
                     { id: 'Pending', dot: '#64748b' },
                     { id: 'Running', dot: '#2563eb' },
-                    { id: 'Succeeded', dot: '#047857' },
+                    { id: 'Completed', dot: '#047857' },
                     { id: 'Failed', dot: '#dc2626' },
                     { id: 'Blocked', dot: '#6d28d9' },
                   ].map((f) => (
@@ -475,7 +475,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                         const tblStatus = isBlockedObj
                           ? 'Blocked'
                           : liveStatus === 'COMPLETED' || metaOk
-                            ? 'Succeeded'
+                            ? 'Completed'
                             : metaErr
                               ? 'Failed'
                               : liveStatus === 'RUNNING' && allPartsLoaded
@@ -498,7 +498,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                       const tblStatus = hasFailed
                         ? 'Failed'
                         : allLoaded
-                          ? 'Succeeded'
+                          ? 'Completed'
                           : inProgress
                             ? 'Running'
                             : 'Pending';
@@ -509,7 +509,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                   ];
 
                   const runnableTables = allTables.filter((c) => c.tblStatus !== 'Blocked');
-                  const succeededCount = runnableTables.filter((c) => c.tblStatus === 'Succeeded').length;
+                  const succeededCount = runnableTables.filter((c) => c.tblStatus === 'Completed').length;
                   const failedCount = runnableTables.filter((c) => c.tblStatus === 'Failed').length;
                   const effectiveWaveStatus =
                     failedCount > 0
@@ -569,7 +569,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                       ) : (
                         cards.map((c) => {
                           const cardBorder =
-                            c.tblStatus === 'Succeeded'
+                            c.tblStatus === 'Completed'
                               ? '#0f766e'
                               : c.tblStatus === 'Failed'
                                 ? '#dc2626'
@@ -610,7 +610,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <StatusPill
                                   variant={
-                                    c.tblStatus === 'Succeeded'
+                                    c.tblStatus === 'Completed'
                                       ? 'success'
                                       : c.tblStatus === 'Failed'
                                         ? 'error'
@@ -644,7 +644,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                     .map((o) => ({
                       fqn: o.source_fqn,
                       type: o.object_type,
-                      tblStatus: liveStatus === 'COMPLETED' ? 'Succeeded' : liveStatus === 'FAILED' && currentStep >= 9 ? 'Failed' : 'Pending',
+                      tblStatus: liveStatus === 'COMPLETED' ? 'Completed' : liveStatus === 'FAILED' && currentStep >= 9 ? 'Failed' : 'Pending',
                     }))
                     .filter((c) => (!q || c.fqn.toLowerCase().includes(q)) && (boardFilter === 'All' || c.tblStatus === boardFilter));
                   const deferred = [];
@@ -699,7 +699,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                               style={{
                                 background: '#ffffff',
                                 border: '1px solid var(--color-border-light)',
-                                borderLeft: `3px solid ${c.tblStatus === 'Succeeded' ? '#0f766e' : c.tblStatus === 'Failed' ? '#dc2626' : '#cbd5e1'}`,
+                                borderLeft: `3px solid ${c.tblStatus === 'Completed' ? '#0f766e' : c.tblStatus === 'Failed' ? '#dc2626' : '#cbd5e1'}`,
                                 borderRadius: 8,
                                 padding: '9px 11px',
                                 display: 'flex',
@@ -711,7 +711,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                                 {c.fqn.split('.').slice(-2).join('.')}
                               </div>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <StatusPill variant={c.tblStatus === 'Succeeded' ? 'success' : c.tblStatus === 'Failed' ? 'error' : 'neutral'} dot>
+                                <StatusPill variant={c.tblStatus === 'Completed' ? 'success' : c.tblStatus === 'Failed' ? 'error' : 'neutral'} dot>
                                   {c.tblStatus}
                                 </StatusPill>
                                 <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>{c.type}</span>
@@ -1085,7 +1085,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
         const strategy = itemParts[0]?.strategy || (objType === 'TABLE' ? 'DIRECT_EXTRACT' : 'DDL_APPLY');
         const partError = itemParts.find((p) => p.error_message)?.error_message;
         const statusPillVariant =
-          selectedBoardItem.status === 'Succeeded'
+          selectedBoardItem.status === 'Completed'
             ? 'success'
             : selectedBoardItem.status === 'Failed'
               ? 'error'
