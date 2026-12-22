@@ -14,11 +14,11 @@ import { ExecutionMonitorPage } from '../pages/MigrationWorkspace/ExecutionMonit
 import { MigrationOverviewPage } from '../pages/MigrationWorkspace/MigrationOverviewPage';
 import {
   MetadataMigrationPage,
-  ReportPage,
   ValidationPage,
 } from '../pages/MigrationWorkspace/MigrationTailPages';
 import { PlanApprovalPage } from '../pages/MigrationWorkspace/PlanApprovalPage';
 import { QuarantinePage } from '../pages/MigrationWorkspace/QuarantinePage';
+import { ReportPage } from '../pages/MigrationWorkspace/ReportPage';
 import { ConnectorsPage } from '../pages/PlatformPages/ConnectorsPage';
 import { PlatformHealthPage } from '../pages/PlatformPages/PlatformPages';
 import { PrivateRoute } from './PrivateRoute';

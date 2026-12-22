@@ -99,7 +99,10 @@ export function useAuthForm({
     try {
       await withLoader(async () => {
         await instance.initialize();
-        const loginResponse = await instance.loginPopup(loginRequest);
+        const loginResponse = await instance.loginPopup({
+          ...loginRequest,
+          overrideInteractionInProgress: true,
+        });
 
         const account = loginResponse?.account || instance.getAllAccounts()[0];
         if (!account) {
@@ -157,12 +160,15 @@ export function useAuthForm({
       }, 'Signing in with Azure AD...');
     } catch (err) {
       console.error('Azure Login Error:', err);
-      const errMsg = err?.message
-        ? `Azure AD login failed: ${err.message}`
-        : 'Azure AD login failed.';
-      setStatusType('error');
+      const isCancelled = err?.errorCode === 'user_cancelled';
+      const errMsg = isCancelled
+        ? 'Azure AD sign-in was cancelled.'
+        : err?.message
+          ? `Azure AD login failed: ${err.message}`
+          : 'Azure AD login failed.';
+      setStatusType(isCancelled ? 'warning' : 'error');
       setStatusMessage(errMsg);
-      enqueueSnackbar(errMsg, { variant: 'error' });
+      enqueueSnackbar(errMsg, { variant: isCancelled ? 'warning' : 'error' });
     } finally {
       setIsSubmitting(false);
     }
