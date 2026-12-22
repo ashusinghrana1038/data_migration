@@ -66,6 +66,7 @@ export function ConfigureWizardPage({
   );
   const [dstDatabases, setDstDatabases] = useState([]);
   const [dstDatabasesLoading, setDstDatabasesLoading] = useState(false);
+  const [isCustomTargetDb, setIsCustomTargetDb] = useState(false);
   const [dstWarehouseId, setDstWarehouseId] = useState(
     migration?.destination_config?.sql_warehouse_id || '',
   );
@@ -107,6 +108,7 @@ export function ConfigureWizardPage({
     const cfg = conn.config || {};
     setDstCatalog(cfg.database || cfg.catalog || '');
     setDstDatabases([]);
+    setIsCustomTargetDb(false);
   }, []);
 
   useEffect(() => {
@@ -693,29 +695,73 @@ export function ConfigureWizardPage({
                 </select>
                 {destinationConnectionId && (
                   <div style={{ marginTop: 10 }}>
-                    <label className="input-field__label" htmlFor="dst-target-db">
-                      {destType === 'snowflake' ? 'Target Database' : 'Target Catalog'}
-                    </label>
-                    <input
-                      id="dst-target-db"
-                      className="wp-input"
-                      list="dst-target-db-list"
-                      placeholder={
-                        dstDatabasesLoading
-                          ? 'Loading...'
-                          : destType === 'snowflake'
-                            ? 'Select or type new database (e.g. DEPAI_TARGET)'
-                            : 'Select or type new catalog (e.g. dep_dev_databricks)'
-                      }
-                      value={dstCatalog}
-                      onChange={(e) => setDstCatalog(e.target.value)}
-                    />
-                    {dstDatabases.length > 0 && (
-                      <datalist id="dst-target-db-list">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <label className="input-field__label" htmlFor="dst-target-db" style={{ marginBottom: 4 }}>
+                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog'}
+                      </label>
+                      {dstDatabasesLoading && (
+                        <BouncingLoader size="sm" label="Loading target databases" />
+                      )}
+                    </div>
+                    {dstDatabases.length > 0 && !isCustomTargetDb ? (
+                      <select
+                        id="dst-target-db"
+                        className="wp-select"
+                        value={dstCatalog}
+                        disabled={dstDatabasesLoading}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__CUSTOM__') {
+                            setIsCustomTargetDb(true);
+                            setDstCatalog('');
+                            return;
+                          }
+                          setDstCatalog(val);
+                        }}
+                      >
+                        <option value="">
+                          {destType === 'snowflake' ? 'Select target database...' : 'Select target catalog...'}
+                        </option>
+                        {dstCatalog && !dstDatabases.includes(dstCatalog) && (
+                          <option value={dstCatalog}>{dstCatalog}</option>
+                        )}
                         {dstDatabases.map((dbName) => (
-                          <option key={dbName} value={dbName} />
+                          <option key={dbName} value={dbName}>
+                            {dbName}
+                          </option>
                         ))}
-                      </datalist>
+                        <option value="__CUSTOM__">
+                          {destType === 'snowflake'
+                            ? '+ Enter custom / new database...'
+                            : '+ Enter custom / new catalog...'}
+                        </option>
+                      </select>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          id="dst-target-db"
+                          className="wp-input"
+                          style={{ flex: 1 }}
+                          placeholder={
+                            dstDatabasesLoading
+                              ? 'Loading databases...'
+                              : destType === 'snowflake'
+                                ? 'Select or type new database (e.g. DEPAI_TARGET)'
+                                : 'Select or type new catalog (e.g. dep_dev_databricks)'
+                          }
+                          value={dstCatalog}
+                          onChange={(e) => setDstCatalog(e.target.value)}
+                        />
+                        {dstDatabases.length > 0 && (
+                          <button
+                            type="button"
+                            className="wp-btn wp-btn--secondary wp-btn--sm"
+                            onClick={() => setIsCustomTargetDb(false)}
+                          >
+                            Choose from list
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
