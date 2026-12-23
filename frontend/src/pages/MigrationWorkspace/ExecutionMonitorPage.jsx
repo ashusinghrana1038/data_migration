@@ -17,7 +17,7 @@ function buildSourceDdl(obj) {
   return `CREATE TABLE ${obj.source_fqn} (\n${lines.join(',\n')}\n);`;
 }
 
-function buildTargetDdl(obj) {
+function buildTargetDdl(obj, destinationType = 'databricks') {
   if (!obj) return '';
   if (obj.object_type !== 'table') {
     if (obj.translated_sql) return obj.translated_sql;
@@ -30,11 +30,13 @@ function buildTargetDdl(obj) {
     return `-- Skipped (${obj.excluded ? 'Excluded in Mappings' : 'Contains unsupported column types'})`;
   }
   const cols = obj.target_schema?.columns || [];
-  if (cols.length === 0) return `CREATE OR REPLACE TABLE ${obj.target_fqn} USING DELTA;`;
+  const isDatabricks = (destinationType || '').toLowerCase() === 'databricks';
+  const suffix = isDatabricks ? ' USING DELTA;' : ';';
+  if (cols.length === 0) return `CREATE OR REPLACE TABLE ${obj.target_fqn}${suffix}`;
   const lines = cols
     .filter((c) => c.target_type)
     .map((c) => `  ${c.target_name || c.name} ${c.target_type}${c.nullable === false ? ' NOT NULL' : ''}`);
-  return `CREATE OR REPLACE TABLE ${obj.target_fqn} (\n${lines.join(',\n')}\n) USING DELTA;`;
+  return `CREATE OR REPLACE TABLE ${obj.target_fqn} (\n${lines.join(',\n')}\n)${suffix}`;
 }
 
 export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavigate, onRefresh }) {
@@ -1278,7 +1280,7 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
                             maxHeight: 220,
                           }}
                         >
-                          {buildTargetDdl(compatObj)}
+                          {buildTargetDdl(compatObj, migration?.destination_type)}
                         </pre>
                       </div>
                     </div>

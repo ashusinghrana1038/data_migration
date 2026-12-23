@@ -73,7 +73,16 @@ class DatabricksDestinationConnector(DestinationConnector):
             obj_type = obj.get("object_type")
             if obj_type == "schema":
                 catalog, schema = obj["target_fqn"].split(".", 1)
-                self._execute_sql(f"CREATE CATALOG IF NOT EXISTS `{catalog}`")
+                try:
+                    existing_cats = {
+                        str(r[0]).lower()
+                        for r in self._execute_sql("SHOW CATALOGS")
+                        if r and r[0]
+                    }
+                except Exception:
+                    existing_cats = set()
+                if catalog.lower() not in existing_cats:
+                    self._execute_sql(f"CREATE CATALOG IF NOT EXISTS `{catalog}`")
                 self._execute_sql(create_schema_sql(catalog, schema))
                 created.append(obj["target_fqn"])
             elif obj_type == "table":

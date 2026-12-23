@@ -170,6 +170,70 @@ class DatabricksSourceConnector(SourceConnector):
 
     def extract_metadata(self, scope: dict[str, Any]) -> dict[str, Any]:
         discovery = self.discover(scope)
+        catalog = discovery.databases[0] if discovery.databases else ""
+        code_objects: list[dict[str, Any]] = []
+
+        if catalog:
+            for sch in discovery.schemas:
+                # Functions & Procedures (Unity Catalog routines)
+                try:
+                    _, routine_rows = self._execute_sql(
+                        f"SELECT routine_name, routine_type, routine_definition, data_type "
+                        f"FROM `{catalog}`.information_schema.routines "
+                        f"WHERE routine_schema = '{sch}'"
+                    )
+                    for row in routine_rows:
+                        if not row or len(row) < 2:
+                            continue
+                        rname = str(row[0])
+                        rtype = "procedure" if str(row[1]).upper() == "PROCEDURE" else "function"
+                        rdef = str(row[2] or "") if len(row) > 2 else ""
+                        ret_type = str(row[3] or "") if len(row) > 3 else ""
+                        code_objects.append(
+                            {
+                                "object_type": rtype,
+                                "fqn": f"{catalog}.{sch}.{rname}",
+                                "source_sql": rdef,
+                                "raw": {
+                                    "data_type": ret_type,
+                                    "body": rdef,
+                                },
+                            }
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+
+                # Primary Keys & Foreign Keys
+                try:
+                    _, c_rows = self._execute_sql(
+                        f"SELECT tc.table_name, tc.constraint_name, tc.constraint_type, kcu.column_name "
+                        f"FROM `{catalog}`.information_schema.table_constraints tc "
+                        f"LEFT JOIN `{catalog}`.information_schema.key_column_usage kcu "
+                        f"  ON tc.constraint_name = kcu.constraint_name "
+                        f" AND tc.table_schema = kcu.table_schema "
+                        f" AND tc.table_name = kcu.table_name "
+                        f"WHERE tc.table_schema = '{sch}' "
+                        f"  AND tc.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')"
+                    )
+                    for row in c_rows:
+                        if not row or len(row) < 4:
+                            continue
+                        tname, cname, ctype, col_name = str(row[0]), str(row[1]), str(row[2]).upper(), str(row[3] or "")
+                        obj_type = "primary_key" if ctype == "PRIMARY KEY" else "foreign_key"
+                        code_objects.append(
+                            {
+                                "object_type": obj_type,
+                                "fqn": f"{catalog}.{sch}.{tname}.{cname}",
+                                "raw": {
+                                    "table_fqn": f"{catalog}.{sch}.{tname}",
+                                    "column": col_name,
+                                    "constraint_name": cname,
+                                },
+                            }
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+
         return {
             "databases": discovery.databases,
             "schemas": discovery.schemas,
@@ -208,6 +272,7 @@ class DatabricksSourceConnector(SourceConnector):
                 }
                 for v in discovery.views
             ],
+            "code_objects": code_objects,
         }
 
     def extract_data(

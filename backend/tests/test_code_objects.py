@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.app.db.models import Migration
 from backend.app.pathways.registry import get_pathway_registry
+from backend.app.pathways.snowflake_to_databricks.object_converters import convert_snowflake_object
 
 
 def test_pathway_convert_code_objects_handles_all_types() -> None:
@@ -38,3 +39,42 @@ def test_pathway_convert_code_objects_handles_all_types() -> None:
     assert by_type["task"]["status"] == "Unsupported"
     assert by_type["sequence"]["status"] == "Unsupported"
     assert by_type["file_format"]["status"] == "SKIPPED"
+
+
+def test_snowflake_constraints_preserve_target_column_casing() -> None:
+    table_map = {
+        "DB.APP.CUSTOMERS": "dep_dev.test_database__app.customers",
+        "DB.APP.ORDERS": "dep_dev.test_database__app.orders",
+    }
+    primary_key = convert_snowflake_object(
+        {
+            "object_type": "primary_key",
+            "fqn": "DB.APP.CUSTOMERS.PK_CUSTOMERS",
+            "raw": {
+                "table_fqn": "DB.APP.CUSTOMERS",
+                "column": "CUSTOMER_ID",
+                "constraint_name": "PK_CUSTOMERS",
+            },
+        },
+        "dep_dev",
+        table_map,
+    )
+    foreign_key = convert_snowflake_object(
+        {
+            "object_type": "foreign_key",
+            "fqn": "DB.APP.ORDERS.FK_ORDERS_CUSTOMERS",
+            "raw": {
+                "table_fqn": "DB.APP.ORDERS",
+                "column": "CUSTOMER_ID",
+                "ref_table": "DB.APP.CUSTOMERS",
+                "ref_column": "CUSTOMER_ID",
+                "constraint_name": "FK_ORDERS_CUSTOMERS",
+            },
+        },
+        "dep_dev",
+        table_map,
+    )
+
+    assert "PRIMARY KEY (`CUSTOMER_ID`)" in primary_key["statements"][0]
+    assert "FOREIGN KEY (`CUSTOMER_ID`)" in foreign_key["statements"][0]
+    assert "REFERENCES dep_dev.test_database__app.customers(`CUSTOMER_ID`)" in foreign_key["statements"][0]

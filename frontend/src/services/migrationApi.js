@@ -126,6 +126,14 @@ export const migrationApi = {
     return res.data;
   },
 
+  async listConnectorSchemas(connectorId, database, options = {}) {
+    const res = await migratorHttp.get(`/connectors/${connectorId}/schemas`, {
+      params: { database },
+      skipLoader: options.skipLoader ?? true,
+    });
+    return res.data;
+  },
+
   // 2. Migration Configuration & History
   async createMigration(payload) {
     const res = await migratorHttp.post('/migrations', payload);
@@ -342,6 +350,11 @@ export const migrationApi = {
     return res.data;
   },
 
+  async parseQualityRule(migrationId, payload) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules/parse`, payload);
+    return res.data;
+  },
+
   async deleteQualityRule(migrationId, ruleId) {
     await migratorHttp.delete(`/migrations/${migrationId}/quality/rules/${ruleId}`);
   },
@@ -370,6 +383,11 @@ export const migrationApi = {
 
   async createQualityRule(migrationId, payload) {
     const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules`, payload);
+    return res.data;
+  },
+
+  async parseQualityRule(migrationId, payload) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/quality/rules/parse`, payload);
     return res.data;
   },
 

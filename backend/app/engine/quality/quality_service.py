@@ -110,6 +110,85 @@ class QualityService:
         db.refresh(rule)
         return serialize_rule(rule)
 
+    def parse_and_create_rule(
+        self,
+        migration_id: str,
+        *,
+        table_fqn: str,
+        column_name: str,
+        rule_text: str,
+        action: str,
+        enabled: bool,
+        db: Session,
+    ) -> dict[str, Any]:
+        """Parse a simple-English rule sentence via LLM into a structured DataQualityRule."""
+        import json
+        import re
+        from backend.app.engine.mapping.automapper.llm_client import invoke_anthropic_foundry
+
+        self._require_migration(migration_id, db)
+        text = (rule_text or "").strip()
+        if not text:
+            raise ValidationError("Please enter a rule description in plain English.")
+
+        system_prompt = (
+            "You convert a plain-English data quality rule for a single database column into strict JSON.\n"
+            "Allowed rule_type values: NOT_NULL, UNIQUE, RANGE, REGEX, ALLOWED_VALUES, MAX_LENGTH.\n"
+            "Return ONLY valid JSON:\n"
+            "{\n"
+            '  "rule_type": "NOT_NULL|UNIQUE|RANGE|REGEX|ALLOWED_VALUES|MAX_LENGTH",\n'
+            '  "params": {},\n'
+            '  "description": "One crisp simple-English sentence (e.g. ID must be greater than 0).",\n'
+            '  "rationale": "One short sentence explaining the check."\n'
+            "}\n"
+            "Param shapes:\n"
+            "- NOT_NULL: {}\n"
+            "- UNIQUE: {}\n"
+            '- RANGE: {"min": number} and/or {"max": number}\n'
+            '- REGEX: {"pattern": "regex"}\n'
+            '- ALLOWED_VALUES: {"values": ["a", "b"]}\n'
+            '- MAX_LENGTH: {"max_length": integer}\n'
+        )
+        user_prompt = (
+            f"Table: {table_fqn}\n"
+            f"Column: {column_name}\n"
+            f"Rule in plain English: {text}\n"
+            "Return ONLY the JSON object."
+        )
+        raw = invoke_anthropic_foundry(system_prompt, user_prompt).strip()
+        fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
+        if fence:
+            raw = fence.group(1).strip()
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            start, end = raw.find("{"), raw.rfind("}")
+            if start == -1 or end <= start:
+                raise ValidationError("Could not parse the rule description into a structured rule.")
+            parsed = json.loads(raw[start : end + 1])
+
+        rule_type = str(parsed.get("rule_type") or "").strip().upper()
+        allowed_types = {"NOT_NULL", "UNIQUE", "RANGE", "REGEX", "ALLOWED_VALUES", "MAX_LENGTH"}
+        if rule_type not in allowed_types:
+            raise ValidationError(f"Unsupported parsed rule type '{rule_type}'.")
+
+        params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
+        desc = str(parsed.get("description") or text).strip()
+        rationale = str(parsed.get("rationale") or desc).strip()
+        params["description"] = desc
+        params["rationale"] = rationale
+
+        return self.create_rule(
+            migration_id,
+            table_fqn=table_fqn,
+            column_name=column_name,
+            rule_type=rule_type,
+            params=params,
+            action=action,
+            enabled=enabled,
+            db=db,
+        )
+
     def suggest_rules(self, migration_id: str, db: Session) -> dict[str, Any]:
         """Generate Data Quality rules per table using the AI DQ Agent (no deterministic fallback)."""
         self._require_migration(migration_id, db)

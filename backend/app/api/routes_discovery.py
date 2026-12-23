@@ -28,7 +28,7 @@ router = APIRouter(prefix="/migrations/{migration_id}", tags=["Discovery & Mappi
 catalog_router = APIRouter(prefix="/catalog", tags=["Catalog"])
 
 _CATALOG_CACHE: dict[tuple[str, str, str, str, str], tuple[float, dict]] = {}
-_CATALOG_TTL_SECONDS = 60.0
+_CATALOG_TTL_SECONDS = 300.0
 
 
 @catalog_router.post("/browse")

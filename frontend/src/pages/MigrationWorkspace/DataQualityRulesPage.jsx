@@ -16,23 +16,25 @@ const RULE_ACTIONS = [
   { value: 'WARN', label: 'WARN (log warning, allow load)' },
 ];
 
-function formatRuleParams(rule) {
-  const params = rule?.params;
-  if (!params || typeof params !== 'object' || Object.keys(params).length === 0) {
-    return '—';
+function formatRuleEnglish(rule) {
+  const params = rule?.params || {};
+  if (params.description) return params.description;
+  const col = rule?.column_name || 'Column';
+  const type = (rule?.rule_type || '').toUpperCase();
+  if (type === 'NOT_NULL') return `${col} is not nullable`;
+  if (type === 'UNIQUE') return `${col} must be unique`;
+  if (type === 'RANGE') {
+    if (params.min != null && params.max != null) return `${col} between ${params.min} and ${params.max}`;
+    if (params.min != null) return `${col} >= ${params.min}`;
+    if (params.max != null) return `${col} <= ${params.max}`;
+    return `${col} in valid range`;
   }
-  if (rule.rule_type === 'REGEX' && params.pattern != null) {
-    return `pattern: ${params.pattern}`;
+  if (type === 'MAX_LENGTH' && params.max_length != null) return `${col} max length ${params.max_length}`;
+  if ((type === 'ALLOWED_VALUES' || type === 'ACCEPTED_VALUES') && Array.isArray(params.values)) {
+    return `${col} in (${params.values.join(', ')})`;
   }
-  if (rule.rule_type === 'RANGE') {
-    const min = params.min ?? '−∞';
-    const max = params.max ?? '+∞';
-    return `${min} .. ${max}`;
-  }
-  if (rule.rule_type === 'ALLOWED_VALUES' && Array.isArray(params.values)) {
-    return params.values.join(', ');
-  }
-  return JSON.stringify(params);
+  if (type === 'REGEX') return `${col} matches pattern`;
+  return `${col} (${type || 'rule'})`;
 }
 
 export function DataQualityRulesPage({ migration, onNavigate }) {
@@ -51,6 +53,8 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
   const [rangeMin, setRangeMin] = useState('');
   const [rangeMax, setRangeMax] = useState('');
   const [allowedValuesInput, setAllowedValuesInput] = useState('');
+  const [ruleText, setRuleText] = useState('');
+  const [useStructured, setUseStructured] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const { enqueueSnackbar } = useUI();
@@ -130,6 +134,32 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
       return;
     }
 
+    if (!useStructured) {
+      const trimmedText = ruleText.trim();
+      if (!trimmedText) {
+        enqueueSnackbar('Please describe the rule in plain English.', { variant: 'warning' });
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const created = await migrationApi.parseQualityRule(migration.id, {
+          table_fqn: trimmedTable,
+          column_name: trimmedCol,
+          rule_text: trimmedText,
+          action,
+          enabled,
+        });
+        setRules((prev) => [created, ...prev]);
+        setRuleText('');
+        enqueueSnackbar(`Added rule: ${formatRuleEnglish(created)}`, { variant: 'success' });
+      } catch (err) {
+        enqueueSnackbar(formatApiError(err, 'Failed to parse and create data quality rule.'), { variant: 'error' });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     let params = {};
     if (ruleType === 'REGEX') {
       if (!regexPattern.trim()) {
@@ -206,7 +236,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
       <div className="wp-page-header">
         <div>
           <div className="wp-eyebrow">
-            <span>STEP 4 OF 9 · AFTER MAPPINGS · BEFORE PLAN & EXECUTION</span>
+            <span>STEP 4 OF 9 · DATA QUALITY RULES</span>
           </div>
           <h1 className="wp-page-title">Data Quality Rules</h1>
           <p className="wp-page-subtitle">
@@ -280,11 +310,11 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
               </button>
               <input
                 className="wp-input"
-              style={{ width: 220, height: 32, fontSize: '0.8rem' }}
-              placeholder="Filter by table, column, type..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+                style={{ width: 220, height: 32, fontSize: '0.8rem' }}
+                placeholder="Filter by table, column, type..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
             </div>
           </div>
 
@@ -296,7 +326,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
                   <th>Dimension</th>
                   <th>Rule</th>
                   <th>Severity</th>
-                  
+
                   <th />
                 </tr>
               </thead>
@@ -322,8 +352,8 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
                       <td>
                         <StatusPill variant="neutral">{rule.dimension || 'validity'}</StatusPill>
                       </td>
-                      <td className="wp-mono" style={{ fontSize: '0.76rem' }}>
-                        {rule.rule_description || `${rule.column_name} (${rule.rule_type})`}
+                      <td style={{ fontSize: '0.8rem' }}>
+                        {formatRuleEnglish(rule)}
                       </td>
                       <td>
                         <StatusPill
@@ -333,7 +363,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
                           {rule.severity || (rule.action === 'QUARANTINE' ? 'Error' : 'Warning')}
                         </StatusPill>
                       </td>
-                      
+
                       <td style={{ textAlign: 'right' }}>
                         <button
                           type="button"
@@ -422,23 +452,52 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
               )}
             </div>
 
-            <div>
-              <label className="input-field__label" htmlFor="dq-type">
-                Rule type
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label className="input-field__label" htmlFor="dq-plain-text" style={{ margin: 0 }}>
+                {useStructured ? 'Rule type' : 'Rule in plain English'}
               </label>
-              <select
-                id="dq-type"
-                className="wp-select"
-                value={ruleType}
-                onChange={(e) => setRuleType(e.target.value)}
+              <button
+                type="button"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--color-brand-primary)',
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+                onClick={() => setUseStructured((v) => !v)}
               >
-                {RULE_TYPES.map((rt) => (
-                  <option key={rt.value} value={rt.value}>
-                    {rt.label}
-                  </option>
-                ))}
-              </select>
+                {useStructured ? 'Use plain English' : 'Use structured mode'}
+              </button>
             </div>
+
+            {!useStructured ? (
+              <textarea
+                id="dq-plain-text"
+                className="wp-input"
+                rows={3}
+                style={{ resize: 'vertical', padding: '8px 10px' }}
+                placeholder="e.g. must be greater than 0, or must not be empty, or must be unique"
+                value={ruleText}
+                onChange={(e) => setRuleText(e.target.value)}
+              />
+            ) : (
+              <div>
+                <select
+                  id="dq-type"
+                  className="wp-select"
+                  value={ruleType}
+                  onChange={(e) => setRuleType(e.target.value)}
+                >
+                  {RULE_TYPES.map((rt) => (
+                    <option key={rt.value} value={rt.value}>
+                      {rt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {ruleType === 'REGEX' && (
               <div>

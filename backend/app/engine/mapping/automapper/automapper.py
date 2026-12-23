@@ -22,6 +22,7 @@ class AutoMapper:
         source_fqn: str,
         target_fqn: str,
         source_columns: list[dict[str, Any]],
+        related_column_mappings: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], float, str, list[str], str | None]:
         """Run the AutoMapper AI agent for a single table.
 
@@ -31,16 +32,37 @@ class AutoMapper:
         if not source_columns:
             return [], 1.0, CompatibilityStatus.EXACT.value, [], None
 
+        from backend.app.connectors.registry import get_connector_registry
+
+        supported_types: list[str] = []
+        try:
+            supported_types = (
+                get_connector_registry()
+                .get_destination(destination_system)
+                .get_capabilities()
+                .supported_types
+            )
+        except Exception:
+            supported_types = []
+
         context = build_table_mapping_context(
             source_system=source_system,
             destination_system=destination_system,
             source_fqn=source_fqn,
             target_fqn=target_fqn,
             columns=source_columns,
+            related_column_mappings=related_column_mappings,
         )
+        if supported_types:
+            context["destination_supported_types"] = supported_types
         user_prompt = build_user_prompt(context)
         raw_response = invoke_anthropic_foundry(SYSTEM_PROMPT, user_prompt)
-        mapped_columns, table_reasoning = parse_agent_table_response(raw_response, source_columns)
+        mapped_columns, table_reasoning = parse_agent_table_response(
+            raw_response,
+            source_columns,
+            supported_types=supported_types or None,
+            destination_system=destination_system,
+        )
 
         confidences: list[float] = []
         warnings: list[str] = []

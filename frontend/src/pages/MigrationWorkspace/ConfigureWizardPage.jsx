@@ -64,8 +64,12 @@ export function ConfigureWizardPage({
   const [dstCatalog, setDstCatalog] = useState(
     migration?.destination_config?.database || migration?.destination_config?.catalog || '',
   );
+  const [dstSchema, setDstSchema] = useState(migration?.destination_config?.schema || '');
   const [dstDatabases, setDstDatabases] = useState([]);
   const [dstDatabasesLoading, setDstDatabasesLoading] = useState(false);
+  const [dstSchemas, setDstSchemas] = useState([]);
+  const [dstSchemasLoading, setDstSchemasLoading] = useState(false);
+  const [isCustomTargetSchema, setIsCustomTargetSchema] = useState(false);
   const [isCustomTargetDb, setIsCustomTargetDb] = useState(false);
   const [dstWarehouseId, setDstWarehouseId] = useState(
     migration?.destination_config?.sql_warehouse_id || '',
@@ -107,9 +111,37 @@ export function ConfigureWizardPage({
     setDestType(conn.connector_type || 'databricks');
     const cfg = conn.config || {};
     setDstCatalog(cfg.database || cfg.catalog || '');
+    setDstSchema(cfg.schema || '');
     setDstDatabases([]);
+    setDstSchemas([]);
     setIsCustomTargetDb(false);
   }, []);
+
+  useEffect(() => {
+    if (!destinationConnectionId || !dstCatalog) {
+      setDstSchemas([]);
+      return undefined;
+    }
+    let cancelled = false;
+    setDstSchemasLoading(true);
+    (async () => {
+      try {
+        const res = await migrationApi.listConnectorSchemas(destinationConnectionId, dstCatalog, {
+          skipLoader: true,
+        });
+        if (!cancelled) {
+          setDstSchemas(Array.isArray(res?.schemas) ? res.schemas : []);
+        }
+      } catch {
+        if (!cancelled) setDstSchemas([]);
+      } finally {
+        if (!cancelled) setDstSchemasLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [destinationConnectionId, dstCatalog]);
 
   useEffect(() => {
     if (!destinationConnectionId) return undefined;
@@ -210,10 +242,10 @@ export function ConfigureWizardPage({
   const [userPromptText, setUserPromptText] = useState('');
 
   useEffect(() => {
-    if (subStep !== 2 || catalogDbs.length > 0 || catalogLoading) return;
+    if (subStep !== 1 || catalogDbs.length > 0) return undefined;
     let cancelled = false;
+    setCatalogLoading(true);
     (async () => {
-      setCatalogLoading(true);
       try {
         const dbRes = await migrationApi.browseCatalog(
           {
@@ -238,7 +270,7 @@ export function ConfigureWizardPage({
   }, [subStep, sourceType, cloudTarget, sourceConnectionId]);
 
   useEffect(() => {
-    if (subStep !== 2 || !sourceDb) return;
+    if (subStep !== 1 || !sourceDb) return;
     const fetchKey = `${sourceType}|${cloudTarget}|${sourceConnectionId}|${sourceDb}`;
     if (lastSchemaFetchKey.current === fetchKey) return;
     lastSchemaFetchKey.current = fetchKey;
@@ -319,11 +351,14 @@ export function ConfigureWizardPage({
         ? (sourceDb ? { database: sourceDb } : {})
         : sourceConfig,
       destination_config: destinationConnectionId
-        ? dstCatalog
-          ? destType === 'snowflake'
-            ? { database: dstCatalog }
-            : { catalog: dstCatalog }
-          : {}
+        ? {
+            ...(dstCatalog
+              ? destType === 'snowflake'
+                ? { database: dstCatalog }
+                : { catalog: dstCatalog }
+              : {}),
+            ...(dstSchema ? { schema: dstSchema } : {}),
+          }
         : destConfig,
       scope: {
         database: sourceDb,
@@ -360,6 +395,7 @@ export function ConfigureWizardPage({
     cloudTarget,
     sourceConnectionId,
     destinationConnectionId,
+    dstSchema,
     autoPrepare,
   ]);
 
@@ -472,7 +508,7 @@ export function ConfigureWizardPage({
                 ? `Configure ${migration.name}`
                 : 'New migration'
               : subStep === 2
-                ? 'Choose what to migrate'
+                ? 'Configure target'
                 : 'Mode, rules and review'}
           </h1>
           <p className="wp-page-subtitle">
@@ -504,9 +540,9 @@ export function ConfigureWizardPage({
       {/* Sub-stepper */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
         {[
-          { num: 1, label: 'Pathway & connections' },
-          { num: 2, label: 'Scope' },
-          { num: 3, label: 'Mode, rules & review' },
+          { num: 1, label: 'Source & scope' },
+          { num: 2, label: 'Target' },
+          { num: 3, label: 'Options & review' },
         ].map((step) => {
           const isCurrent = subStep === step.num;
           const isDone = subStep > step.num;
@@ -658,176 +694,9 @@ export function ConfigureWizardPage({
                 </>
               )}
             </section>
-
-            <section className="wp-card">
-              <div className="wp-card-header">
-                <div>
-                  <h2 className="wp-card-title">Destination connector</h2>
-                  <p className="wp-card-subtitle">Pick a saved connection from Connectors or configure manually</p>
-                </div>
-                <StatusPill variant="info">{destType}</StatusPill>
-              </div>
-              <div style={{ marginBottom: 14 }}>
-                <label className="input-field__label" htmlFor="dst-saved-conn">
-                  Saved destination connection
-                </label>
-                <select
-                  id="dst-saved-conn"
-                  className="wp-select"
-                  value={destinationConnectionId}
-                  onChange={(e) => {
-                    userTouchedDest.current = true;
-                    const id = e.target.value;
-                    if (!id) {
-                      applyDestinationConnector(null);
-                      return;
-                    }
-                    const selected = savedDestConnectors.find((c) => c.id === id);
-                    applyDestinationConnector(selected || null);
-                  }}
-                >
-                  <option value="">Custom / Manual configuration</option>
-                  {savedDestConnectors.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({formatSystemName(c.connector_type)})
-                    </option>
-                  ))}
-                </select>
-                {destinationConnectionId && (
-                  <div style={{ marginTop: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <label className="input-field__label" htmlFor="dst-target-db" style={{ marginBottom: 4 }}>
-                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog'}
-                      </label>
-                      {dstDatabasesLoading && (
-                        <BouncingLoader size="sm" label="Loading target databases" />
-                      )}
-                    </div>
-                    {dstDatabases.length > 0 && !isCustomTargetDb ? (
-                      <select
-                        id="dst-target-db"
-                        className="wp-select"
-                        value={dstCatalog}
-                        disabled={dstDatabasesLoading}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === '__CUSTOM__') {
-                            setIsCustomTargetDb(true);
-                            setDstCatalog('');
-                            return;
-                          }
-                          setDstCatalog(val);
-                        }}
-                      >
-                        <option value="">
-                          {destType === 'snowflake' ? 'Select target database...' : 'Select target catalog...'}
-                        </option>
-                        {dstCatalog && !dstDatabases.includes(dstCatalog) && (
-                          <option value={dstCatalog}>{dstCatalog}</option>
-                        )}
-                        {dstDatabases.map((dbName) => (
-                          <option key={dbName} value={dbName}>
-                            {dbName}
-                          </option>
-                        ))}
-                        <option value="__CUSTOM__">
-                          {destType === 'snowflake'
-                            ? '+ Enter custom / new database...'
-                            : '+ Enter custom / new catalog...'}
-                        </option>
-                      </select>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <input
-                          id="dst-target-db"
-                          className="wp-input"
-                          style={{ flex: 1 }}
-                          placeholder={
-                            dstDatabasesLoading
-                              ? 'Loading databases...'
-                              : destType === 'snowflake'
-                                ? 'Select or type new database (e.g. DEPAI_TARGET)'
-                                : 'Select or type new catalog (e.g. dep_dev_databricks)'
-                          }
-                          value={dstCatalog}
-                          onChange={(e) => setDstCatalog(e.target.value)}
-                        />
-                        {dstDatabases.length > 0 && (
-                          <button
-                            type="button"
-                            className="wp-btn wp-btn--secondary wp-btn--sm"
-                            onClick={() => setIsCustomTargetDb(false)}
-                          >
-                            Choose from list
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              {!destinationConnectionId && (
-                <>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                    {destinations.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        className={`wp-filter-pill ${destType === d ? 'is-active' : ''}`}
-                        onClick={() => setDestType(d)}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="wp-grid-2">
-                    <div>
-                      <label className="input-field__label" htmlFor="dst-host">Host URL (optional)</label>
-                      <input id="dst-host" className="wp-input" placeholder="https://adb-...azuredatabricks.net" value={dstHost} onChange={(e) => setDstHost(e.target.value)} />
-                    </div>
-                    <div>
-                      <label className="input-field__label" htmlFor="dst-token">Token secret ref</label>
-                      <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
-                    </div>
-                    <div>
-                      <label className="input-field__label" htmlFor="dst-cat">
-                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog (optional)'}
-                      </label>
-                      <input
-                        id="dst-cat"
-                        className="wp-input"
-                        placeholder={destType === 'snowflake' ? 'e.g. DEPAI_TARGET' : 'e.g. dep_dev_databricks'}
-                        value={dstCatalog}
-                        onChange={(e) => setDstCatalog(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>
-                      <input id="dst-wh" className="wp-input" value={dstWarehouseId} onChange={(e) => setDstWarehouseId(e.target.value)} />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {(isEditing || (sourceConnectionId && destinationConnectionId)) && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
-                  <button type="button" className="wp-btn wp-btn--secondary" onClick={handleTestConnections}>
-                    Test both connections
-                  </button>
-                  {connTestResult && (
-                    <span style={{ fontSize: '0.8rem', color: 'var(--color-success)' }}>
-                      Source: {connTestResult.source?.status} · Destination: {connTestResult.destination?.status}
-                    </span>
-                  )}
-                </div>
-              )}
-            </section>
           </div>
-        </div>
-      )}
-
-      {subStep === 2 && (
-        <div className="wp-grid-main-aside">
+          <div style={{ gridColumn: '1 / -1', marginTop: 4 }}>
+        <div>
           <section className="wp-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h2 className="wp-card-title" style={{ margin: 0 }}>Database, schemas & tables</h2>
@@ -943,31 +812,235 @@ export function ConfigureWizardPage({
               </div>
             </div>
           </section>
-
-          <section className="wp-card">
-            <h2 className="wp-card-title" style={{ marginBottom: 12 }}>Scope summary</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', rowGap: 8, fontSize: '0.8125rem' }}>
-              <span style={{ color: 'var(--color-text-muted)' }}>Database</span>
-              <strong>{sourceDb || '—'}</strong>
-              <span style={{ color: 'var(--color-text-muted)' }}>Schemas</span>
-              <strong>{parsedSchemas.length > 0 ? parsedSchemas.join(', ') : 'All'}</strong>
-              <span style={{ color: 'var(--color-text-muted)' }}>Tables</span>
-              <strong>{parsedTables.length > 0 ? parsedTables.join(', ') : 'All in selected schemas'}</strong>
-            </div>
-            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--color-border-light)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', marginBottom: 8 }}>
-                <input type="checkbox" checked={migrateSchema} onChange={(e) => setMigrateSchema(e.target.checked)} />
-                Migrate Schema (tables, columns, types)
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem' }}>
-                <input type="checkbox" checked={migrateData} onChange={(e) => setMigrateData(e.target.checked)} />
-                Migrate Data (staged Parquet bulk load)
-              </label>
-            </div>
-          </section>
+        </div>
+          </div>
         </div>
       )}
 
+      {subStep === 2 && (
+        <div>
+            <section className="wp-card">
+              <div className="wp-card-header">
+                <div>
+                  <h2 className="wp-card-title">Destination connector</h2>
+                  <p className="wp-card-subtitle">Pick a saved connection from Connectors or configure manually</p>
+                </div>
+                <StatusPill variant="info">{destType}</StatusPill>
+              </div>
+              <div style={{ marginBottom: 14 }}>
+                <label className="input-field__label" htmlFor="dst-saved-conn">
+                  Saved destination connection
+                </label>
+                <select
+                  id="dst-saved-conn"
+                  className="wp-select"
+                  value={destinationConnectionId}
+                  onChange={(e) => {
+                    userTouchedDest.current = true;
+                    const id = e.target.value;
+                    if (!id) {
+                      applyDestinationConnector(null);
+                      return;
+                    }
+                    const selected = savedDestConnectors.find((c) => c.id === id);
+                    applyDestinationConnector(selected || null);
+                  }}
+                >
+                  <option value="">Custom / Manual configuration</option>
+                  {savedDestConnectors.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({formatSystemName(c.connector_type)})
+                    </option>
+                  ))}
+                </select>
+                {destinationConnectionId && (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <label className="input-field__label" htmlFor="dst-target-db" style={{ marginBottom: 4 }}>
+                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog'}
+                      </label>
+                      {dstDatabasesLoading && (
+                        <BouncingLoader size="sm" label="Loading target databases" />
+                      )}
+                    </div>
+                    {dstDatabases.length > 0 && !isCustomTargetDb ? (
+                      <select
+                        id="dst-target-db"
+                        className="wp-select"
+                        value={dstCatalog}
+                        disabled={dstDatabasesLoading}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__CUSTOM__') {
+                            setIsCustomTargetDb(true);
+                            setDstCatalog('');
+                            return;
+                          }
+                          setDstCatalog(val);
+                        }}
+                      >
+                        <option value="">
+                          {destType === 'snowflake' ? 'Select target database...' : 'Select target catalog...'}
+                        </option>
+                        {dstCatalog && !dstDatabases.includes(dstCatalog) && (
+                          <option value={dstCatalog}>{dstCatalog}</option>
+                        )}
+                        {dstDatabases.map((dbName) => (
+                          <option key={dbName} value={dbName}>
+                            {dbName}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__">
+                          {destType === 'snowflake'
+                            ? '+ Enter custom / new database...'
+                            : '+ Enter custom / new catalog...'}
+                        </option>
+                      </select>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          id="dst-target-db"
+                          className="wp-input"
+                          style={{ flex: 1 }}
+                          placeholder={
+                            dstDatabasesLoading
+                              ? 'Loading databases...'
+                              : destType === 'snowflake'
+                                ? 'Select or type new database (e.g. DEPAI_TARGET)'
+                                : 'Select or type new catalog (e.g. dep_dev_databricks)'
+                          }
+                          value={dstCatalog}
+                          onChange={(e) => setDstCatalog(e.target.value)}
+                        />
+                        {dstDatabases.length > 0 && (
+                          <button
+                            type="button"
+                            className="wp-btn wp-btn--secondary wp-btn--sm"
+                            onClick={() => setIsCustomTargetDb(false)}
+                          >
+                            Choose from list
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div style={{ marginTop: 10 }}>
+                      <label className="input-field__label" htmlFor="dst-target-schema">
+                        Target Schema (optional)
+                      </label>
+                      {dstSchemas.length > 0 && !isCustomTargetSchema ? (
+                        <select
+                          id="dst-target-schema"
+                          className="wp-select"
+                          value={dstSchema}
+                          disabled={dstSchemasLoading}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '__CUSTOM__') {
+                              setIsCustomTargetSchema(true);
+                              setDstSchema('');
+                              return;
+                            }
+                            setDstSchema(val);
+                          }}
+                        >
+                          <option value="">Select target schema (optional)...</option>
+                          {dstSchema && !dstSchemas.includes(dstSchema) && (
+                            <option value={dstSchema}>{dstSchema}</option>
+                          )}
+                          {dstSchemas.map((sName) => (
+                            <option key={sName} value={sName}>
+                              {sName}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">+ Enter custom / new schema...</option>
+                        </select>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <input
+                            id="dst-target-schema"
+                            className="wp-input"
+                            style={{ flex: 1 }}
+                            placeholder={
+                              dstSchemasLoading
+                                ? 'Loading schemas...'
+                                : 'Type new schema (e.g. app)'
+                            }
+                            value={dstSchema}
+                            onChange={(e) => setDstSchema(e.target.value)}
+                          />
+                          {dstSchemas.length > 0 && (
+                            <button
+                              type="button"
+                              className="wp-btn wp-btn--secondary wp-btn--sm"
+                              onClick={() => setIsCustomTargetSchema(false)}
+                            >
+                              Choose from list
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {!destinationConnectionId && (
+                <>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                    {destinations.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        className={`wp-filter-pill ${destType === d ? 'is-active' : ''}`}
+                        onClick={() => setDestType(d)}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="wp-grid-2">
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-host">Host URL (optional)</label>
+                      <input id="dst-host" className="wp-input" placeholder="https://adb-...azuredatabricks.net" value={dstHost} onChange={(e) => setDstHost(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-token">Token secret ref</label>
+                      <input id="dst-token" className="wp-input wp-mono" placeholder="env:DATABRICKS_TOKEN" value={dstTokenRef} onChange={(e) => setDstTokenRef(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-cat">
+                        {destType === 'snowflake' ? 'Target Database' : 'Target Catalog (optional)'}
+                      </label>
+                      <input
+                        id="dst-cat"
+                        className="wp-input"
+                        placeholder={destType === 'snowflake' ? 'e.g. DEPAI_TARGET' : 'e.g. dep_dev_databricks'}
+                        value={dstCatalog}
+                        onChange={(e) => setDstCatalog(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="input-field__label" htmlFor="dst-wh">SQL Warehouse ID (optional)</label>
+                      <input id="dst-wh" className="wp-input" value={dstWarehouseId} onChange={(e) => setDstWarehouseId(e.target.value)} />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {(isEditing || (sourceConnectionId && destinationConnectionId)) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
+                  <button type="button" className="wp-btn wp-btn--secondary" onClick={handleTestConnections}>
+                    Test both connections
+                  </button>
+                  {connTestResult && (
+                    <span style={{ fontSize: '0.8rem', color: 'var(--color-success)' }}>
+                      Source: {connTestResult.source?.status} · Destination: {connTestResult.destination?.status}
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
+        </div>
+      )}
       {subStep === 3 && (
         <div className="wp-grid-main-aside">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1049,11 +1122,11 @@ export function ConfigureWizardPage({
                 </button>
               </div>
 
-              
+
             </section>
           </div>
 
-      
+
         </div>
       )}
     </div>

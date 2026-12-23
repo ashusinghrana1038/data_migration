@@ -38,9 +38,8 @@ def to_spark_cast_type(snowflake_type: str) -> str:
     """Convert a Snowflake target type into a valid Spark SQL cast type for staging."""
     t = (snowflake_type or "").strip().upper()
     if (
-        t in {"VARCHAR", "CHAR", "TEXT", "STRING", "VARIANT", "OBJECT", "ARRAY"}
-        or t.startswith("VARCHAR(")
-        or t.startswith("CHAR(")
+        t in {"VARCHAR", "CHAR", "TEXT", "STRING", "VARIANT", "OBJECT", "ARRAY", "GEOGRAPHY", "GEOMETRY", "VECTOR"}
+        or t.startswith(("VARCHAR(", "CHAR(", "VECTOR("))
     ):
         return "string"
     if t in {"NUMBER", "NUMERIC", "INTEGER", "INT"}:

@@ -16,7 +16,7 @@ if _JOB_DIR not in sys.path:
 
 from metadata import apply_deferred_metadata
 from quality import apply_quality_rules
-from transforms import apply_column_transforms
+from transforms import apply_column_transforms, find_matching_column
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logging.getLogger("py4j").setLevel(logging.WARNING)
@@ -58,14 +58,29 @@ def run_transform_and_stage(
         from pyspark.sql import functions as F
 
         target_schema = spark.table(target_table_fqn).schema
-        aligned = transformed.select(
-            *[
-                (F.col(f.name) if f.name in transformed.columns else F.lit(None))
-                .cast(f.dataType)
-                .alias(f.name)
-                for f in target_schema
-            ]
-        )
+        aligned_columns = []
+        missing_required = []
+        for field in target_schema:
+            source_name = find_matching_column(field.name, transformed.columns)
+            if source_name is None:
+                if not field.nullable:
+                    missing_required.append(field.name)
+                aligned_columns.append(F.lit(None).cast(field.dataType).alias(field.name))
+                continue
+
+            quoted_source_name = f"`{source_name.replace('`', '``')}`"
+            aligned_columns.append(
+                F.col(quoted_source_name).cast(field.dataType).alias(field.name)
+            )
+
+        if missing_required:
+            raise ValueError(
+                f"Required target column(s) have no matching transformed source column for "
+                f"{target_table_fqn}: {', '.join(missing_required)}. "
+                f"Available columns: {', '.join(transformed.columns)}"
+            )
+
+        aligned = transformed.select(*aligned_columns)
         aligned.write.insertInto(target_table_fqn, overwrite=overwrite)
         log.info("Inserted %d row(s) into Delta table %s (overwrite=%s)", row_count, target_table_fqn, overwrite)
 

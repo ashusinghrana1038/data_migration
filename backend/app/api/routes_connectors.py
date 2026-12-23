@@ -351,3 +351,53 @@ def list_connector_databases(connector_id: str, db: Session = Depends(get_db)) -
                 instance.close()
             except Exception:
                 pass
+
+
+@router.get("/{connector_id}/schemas")
+def list_connector_schemas(
+    connector_id: str,
+    database: str = Query(..., min_length=1),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List available schemas inside a database (Snowflake) or catalog (Databricks)."""
+    conn = db.get(ConnectorConnection, connector_id)
+    if conn is None:
+        raise NotFoundError(f"Connector '{connector_id}' not found.")
+
+    registry = get_connector_registry()
+    adapters = get_cloud_adapters(conn.cloud_target)
+    ctype = conn.connector_type.lower()
+    instance = None
+    try:
+        if ctype == "snowflake":
+            instance = registry.get_source("snowflake")
+            instance.connect(conn.config, adapters.secrets)
+            with instance._conn.cursor() as cur:
+                cur.execute(f"SHOW SCHEMAS IN DATABASE {database}")
+                names = sorted(
+                    {
+                        str(r[1])
+                        for r in cur.fetchall()
+                        if r and len(r) > 1 and r[1] and str(r[1]).upper() != "INFORMATION_SCHEMA"
+                    }
+                )
+            return {"schemas": names, "default": conn.config.get("schema", "")}
+        if ctype == "databricks":
+            instance = registry.get_source("databricks")
+            instance.connect(conn.config, adapters.secrets)
+            _, rows = instance._execute_sql(f"SHOW SCHEMAS IN `{database}`")
+            names = sorted(
+                {
+                    str(r[0])
+                    for r in rows
+                    if r and r[0] and str(r[0]).lower() != "information_schema"
+                }
+            )
+            return {"schemas": names, "default": conn.config.get("schema", "")}
+        return {"schemas": [], "default": ""}
+    finally:
+        if instance is not None and hasattr(instance, "close"):
+            try:
+                instance.close()
+            except Exception:
+                pass
