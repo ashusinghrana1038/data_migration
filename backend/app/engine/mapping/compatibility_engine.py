@@ -21,6 +21,86 @@ from backend.app.pathways.base import PathwayProfile
 from backend.app.pathways.registry import PathwayRegistry, get_pathway_registry
 
 
+def _target_schema_name(
+    source_db: str,
+    source_schema: str,
+    source_object_db: str,
+    *,
+    use_direct_schema: bool,
+    is_snowflake_target: bool,
+    configured_target_schema: str | None,
+) -> str:
+    """Resolve a destination namespace, prefixing cross-platform schemas when configured."""
+    if configured_target_schema and configured_target_schema.strip():
+        selected = configured_target_schema.strip()
+        if use_direct_schema:
+            return selected.upper() if is_snowflake_target else selected.lower()
+        return f"{selected.lower()}__{source_schema.lower()}"
+    if use_direct_schema:
+        return source_schema.upper() if is_snowflake_target else source_schema.lower()
+    return f"{source_object_db.lower() or source_db.lower()}__{source_schema.lower()}"
+
+
+def _apply_code_object_target_namespace(
+    converted: dict[str, Any],
+    target_catalog: str,
+    target_schema: str,
+) -> dict[str, Any]:
+    """Move a converted code object and its generated artifacts into the chosen namespace."""
+    old_fqn = converted.get("target_fqn")
+    if not old_fqn or converted.get("object_type") in {
+        "primary_key",
+        "foreign_key",
+        "stream",
+    }:
+        return converted
+
+    name = str(old_fqn).rsplit(".", 1)[-1]
+    new_fqn = f"{target_catalog}.{target_schema}.{name}"
+    converted["target_fqn"] = new_fqn
+
+    def replace_fqn(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace(str(old_fqn), new_fqn)
+        if isinstance(value, list):
+            return [replace_fqn(item) for item in value]
+        if isinstance(value, dict):
+            return {key: replace_fqn(item) for key, item in value.items()}
+        return value
+
+    converted["statements"] = replace_fqn(converted.get("statements", []))
+    old_artifact_prefix = str(old_fqn).replace(".", "_")
+    new_artifact_prefix = new_fqn.replace(".", "_")
+    converted["artifacts"] = {
+        key.replace(old_artifact_prefix, new_artifact_prefix): replace_fqn(value)
+        for key, value in (converted.get("artifacts", {}) or {}).items()
+    }
+    return converted
+
+
+def _tables_in_foreign_key_order(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Place referenced tables before FK children while preserving discovery order otherwise."""
+    by_fqn = {str(table.get("fqn", "")).upper(): table for table in tables}
+    dependencies: dict[str, set[str]] = {fqn: set() for fqn in by_fqn}
+    for fqn, table in by_fqn.items():
+        for fk in table.get("foreign_keys", []) or []:
+            parent_fqn = str(fk.get("ref_table", "")).upper()
+            if parent_fqn in by_fqn and parent_fqn != fqn:
+                dependencies[fqn].add(parent_fqn)
+
+    ordered: list[dict[str, Any]] = []
+    remaining = set(by_fqn)
+    while remaining:
+        ready = [fqn for fqn in by_fqn if fqn in remaining and not (dependencies[fqn] & remaining)]
+        if not ready:
+            # Cyclic FK graphs cannot be topologically ordered; retain source order for the cycle.
+            ready = [fqn for fqn in by_fqn if fqn in remaining]
+        for fqn in ready:
+            ordered.append(by_fqn[fqn])
+            remaining.remove(fqn)
+    return ordered
+
+
 class CompatibilityEngine:
     """Normalizes discovered metadata into CanonicalObjects using the AutoMapper AI agent."""
 
@@ -51,16 +131,24 @@ class CompatibilityEngine:
             or migration.destination_config.get("catalog")
             or "main"
         )
+        configured_target_schema = migration.destination_config.get("schema")
         source_db = (raw_metadata.get("databases") or ["default"])[0]
         is_snowflake_target = (migration.destination_type or "").lower() == "snowflake"
+        use_direct_schema = is_snowflake_target or (
+            (migration.source_type or "").lower() == (migration.destination_type or "").lower()
+        )
         created: list[CanonicalObject] = []
+        mapped_target_types: dict[tuple[str, str], str] = {}
 
         # 1. Schemas
         for schema_name in raw_metadata.get("schemas", []):
-            target_schema_name = (
-                schema_name.upper()
-                if is_snowflake_target
-                else f"{source_db.lower()}__{schema_name.lower()}"
+            target_schema_name = _target_schema_name(
+                source_db,
+                schema_name,
+                source_db,
+                use_direct_schema=use_direct_schema,
+                is_snowflake_target=is_snowflake_target,
+                configured_target_schema=configured_target_schema,
             )
             obj = CanonicalObject(
                 migration_id=migration.id,
@@ -75,18 +163,38 @@ class CompatibilityEngine:
             created.append(obj)
 
         # 2. Tables (mapped by AutoMapper AI Agent)
-        for tbl in raw_metadata.get("tables", []):
+        for tbl in _tables_in_foreign_key_order(raw_metadata.get("tables", [])):
             src_fqn = tbl["fqn"]
             parts = src_fqn.split(".")
             db_part = parts[0] if len(parts) >= 3 else source_db
             schema_part = parts[1] if len(parts) >= 2 else "default"
             table_part = parts[-1]
-            target_schema_name = (
-                schema_part.upper()
-                if is_snowflake_target
-                else f"{db_part.lower()}__{schema_part.lower()}"
+            target_schema_name = _target_schema_name(
+                source_db,
+                schema_part,
+                db_part,
+                use_direct_schema=use_direct_schema,
+                is_snowflake_target=is_snowflake_target,
+                configured_target_schema=configured_target_schema,
             )
             tgt_fqn = f"{target_catalog}.{target_schema_name}.{table_part.upper() if is_snowflake_target else table_part.lower()}"
+
+            related_column_mappings: list[dict[str, Any]] = []
+            for fk in tbl.get("foreign_keys", []) or []:
+                parent_fqn = str(fk.get("ref_table", ""))
+                parent_column = str(fk.get("ref_column", ""))
+                parent_type = mapped_target_types.get(
+                    (parent_fqn.upper(), parent_column.upper())
+                )
+                if parent_type:
+                    related_column_mappings.append(
+                        {
+                            "child_column": fk.get("column"),
+                            "referenced_source_fqn": parent_fqn,
+                            "referenced_column": parent_column,
+                            "required_target_type": parent_type,
+                        }
+                    )
 
             (
                 enriched_cols,
@@ -100,7 +208,13 @@ class CompatibilityEngine:
                 source_fqn=src_fqn,
                 target_fqn=tgt_fqn,
                 source_columns=tbl.get("columns", []),
+                related_column_mappings=related_column_mappings,
             )
+
+            for mapped_col in enriched_cols:
+                target_type = mapped_col.get("target_type")
+                if target_type:
+                    mapped_target_types[(src_fqn.upper(), str(mapped_col.get("name", "")).upper())] = str(target_type)
 
             obj = CanonicalObject(
                 id=str(uuid.uuid4()),
@@ -131,10 +245,13 @@ class CompatibilityEngine:
             db_part = parts[0] if len(parts) >= 3 else source_db
             schema_part = parts[1] if len(parts) >= 2 else "default"
             view_part = parts[-1]
-            target_schema_name = (
-                schema_part.upper()
-                if is_snowflake_target
-                else f"{db_part.lower()}__{schema_part.lower()}"
+            target_schema_name = _target_schema_name(
+                source_db,
+                schema_part,
+                db_part,
+                use_direct_schema=use_direct_schema,
+                is_snowflake_target=is_snowflake_target,
+                configured_target_schema=configured_target_schema,
             )
             tgt_fqn = f"{target_catalog}.{target_schema_name}.{view_part.upper() if is_snowflake_target else view_part.lower()}"
 
@@ -169,6 +286,17 @@ class CompatibilityEngine:
             src_fqn = res["source_fqn"]
             parts = src_fqn.split(".")
             schema_part = parts[1] if len(parts) >= 2 else "default"
+            object_schema_name = _target_schema_name(
+                source_db,
+                schema_part,
+                parts[0] if len(parts) >= 3 else source_db,
+                use_direct_schema=use_direct_schema,
+                is_snowflake_target=is_snowflake_target,
+                configured_target_schema=configured_target_schema,
+            )
+            res = _apply_code_object_target_namespace(
+                res, target_catalog, object_schema_name
+            )
             stmts = res.get("statements", [])
             obj = CanonicalObject(
                 migration_id=migration.id,

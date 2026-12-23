@@ -12,6 +12,7 @@ def build_table_mapping_context(
     source_fqn: str,
     target_fqn: str,
     columns: list[dict[str, Any]],
+    related_column_mappings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble table-level source metadata and target metadata."""
     col_contexts: list[dict[str, Any]] = [
@@ -26,10 +27,13 @@ def build_table_mapping_context(
         for col in columns
     ]
 
-    return {
+    context = {
         "source_system": source_system,
         "destination_system": destination_system,
         "source_table": source_fqn,
         "target_table": target_fqn,
         "columns": col_contexts,
     }
+    if related_column_mappings:
+        context["foreign_key_type_constraints"] = related_column_mappings
+    return context

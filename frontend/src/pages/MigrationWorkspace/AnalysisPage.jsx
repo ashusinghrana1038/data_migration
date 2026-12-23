@@ -838,7 +838,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                             </div>
                             {(col.compatibility_status || '').toUpperCase() === 'UNSUPPORTED' || !col.target_type ? (
                               <div style={{ fontSize: '0.73rem', color: 'var(--color-error)' }}>
-                                No Databricks Equivalent
+                                No {migration.destination || 'Target'} Equivalent
                               </div>
                             ) : (
                               <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)' }}>
@@ -891,7 +891,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
 
                           <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Target</span>
                           <span className="wp-mono" style={{ color: isUnsup ? 'var(--color-error)' : 'inherit' }}>
-                            {migration.destination} · {selCol.target_name} ({selCol.target_type || 'No Databricks Equivalent'})
+                            {migration.destination} · {selCol.target_name} ({selCol.target_type || `No ${migration.destination || 'Target'} Equivalent`})
                           </span>
 
                           <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Type</span>
@@ -955,7 +955,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.source_type}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>{col.target_name}</td>
                           <td className="wp-mono" style={{ fontSize: '0.76rem' }}>
-                            {col.target_type || 'No Databricks Equivalent'}
+                            {col.target_type || `No ${migration.destination || 'Target'} Equivalent`}
                           </td>
                           <td>{Math.round((col.confidence ?? 0.95) * 100)}%</td>
                           <td>

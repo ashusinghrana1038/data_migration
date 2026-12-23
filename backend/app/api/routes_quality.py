@@ -24,6 +24,14 @@ class DataQualityRuleCreateRequest(BaseModel):
     enabled: bool = True
 
 
+class DataQualityRuleParseRequest(BaseModel):
+    table_fqn: str = Field(..., min_length=1)
+    column_name: str = Field(..., min_length=1)
+    rule_text: str = Field(..., min_length=1)
+    action: str = "QUARANTINE"
+    enabled: bool = True
+
+
 class QuarantinePromoteRequest(BaseModel):
     status: str = "PROMOTED"  # PROMOTED, ACCEPT, REPROCESS, DISCARD, DISCARDED
 
@@ -55,6 +63,24 @@ def create_quality_rule(
 def suggest_quality_rules(migration_id: str, db: Session = Depends(get_db)) -> dict:
     """Generate Data Quality rules via the AI DQ Agent (POST)."""
     return _quality_service.suggest_rules(migration_id, db)
+
+
+@router.post("/quality/rules/parse", status_code=status.HTTP_201_CREATED)
+def parse_quality_rule(
+    migration_id: str,
+    payload: DataQualityRuleParseRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Parse a plain-English rule sentence via LLM and persist the structured rule."""
+    return _quality_service.parse_and_create_rule(
+        migration_id,
+        table_fqn=payload.table_fqn,
+        column_name=payload.column_name,
+        rule_text=payload.rule_text,
+        action=payload.action,
+        enabled=payload.enabled,
+        db=db,
+    )
 
 
 @router.delete("/quality/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)

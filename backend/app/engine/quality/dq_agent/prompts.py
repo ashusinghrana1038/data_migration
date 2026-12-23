@@ -7,7 +7,7 @@ from typing import Any
 
 SYSTEM_PROMPT = """You are a senior Data Quality Engineering Agent.
 
-Given metadata for a single database table being migrated to Databricks Delta Lake, generate practical, high-signal Data Quality (DQ) rules.
+Given metadata for a single database table being migrated, generate practical, high-signal Data Quality (DQ) rules.
 
 Allowed rule_type values:
 - NOT_NULL: Required/PK/non-nullable columns. params: {}

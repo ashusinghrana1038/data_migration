@@ -43,12 +43,18 @@ _pathway_registry = PathwayRegistry()
 
 
 def get_pathway_registry() -> PathwayRegistry:
+    from backend.app.pathways.databricks_to_databricks.profile import DatabricksToDatabricksProfile
     from backend.app.pathways.databricks_to_snowflake.profile import DatabricksToSnowflakeProfile
     from backend.app.pathways.snowflake_to_databricks.profile import SnowflakeToDatabricksProfile
+    from backend.app.pathways.snowflake_to_snowflake.profile import SnowflakeToSnowflakeProfile
 
     existing = {p["pathway_id"] for p in _pathway_registry.list_pathways()}
     if "snowflake_to_databricks" not in existing:
         _pathway_registry.register(SnowflakeToDatabricksProfile())
     if "databricks_to_snowflake" not in existing:
         _pathway_registry.register(DatabricksToSnowflakeProfile())
+    if "databricks_to_databricks" not in existing:
+        _pathway_registry.register(DatabricksToDatabricksProfile())
+    if "snowflake_to_snowflake" not in existing:
+        _pathway_registry.register(SnowflakeToSnowflakeProfile())
     return _pathway_registry

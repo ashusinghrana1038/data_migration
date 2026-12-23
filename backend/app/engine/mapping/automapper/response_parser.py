@@ -43,10 +43,13 @@ def _normalize_status(raw_status: str | None, target_type: str | None) -> str:
 def parse_agent_table_response(
     raw_text: str,
     source_columns: list[dict[str, Any]],
+    supported_types: list[str] | None = None,
+    destination_system: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Validate agent output against source columns and return (mapped_columns, table_reasoning)."""
     payload = _extract_json_payload(raw_text)
     table_reasoning = payload.get("table_reasoning")
+    allowed_base = {t.strip().upper() for t in supported_types} if supported_types else None
 
     by_source: dict[str, dict[str, Any]] = {}
     for item in payload["columns"]:
@@ -64,6 +67,16 @@ def parse_agent_table_response(
         target_type = str(raw_target_type).strip() if raw_target_type else None
         status = _normalize_status(agent_item.get("compatibility_status"), target_type)
 
+        # Guardrail: reject any target base type not supported by destination capabilities
+        if target_type and allowed_base:
+            base_type = target_type.split("(", 1)[0].split("<", 1)[0].strip().upper()
+            if base_type not in allowed_base:
+                status = CompatibilityStatus.UNSUPPORTED.value
+                target_type = None
+                agent_item["unmapped_reason"] = (
+                    f"Target type '{base_type}' is not natively supported by destination."
+                )
+
         if status == CompatibilityStatus.UNSUPPORTED.value:
             target_type = None
             confidence = 0.0
@@ -79,7 +92,12 @@ def parse_agent_table_response(
             reasoning = str(agent_item.get("reasoning") or "Mapped by AutoMapper agent.")
             unmapped_reason = None
 
-        target_name = str(agent_item.get("target_column") or src_name.lower()).strip().lower()
+        raw_target_name = str(agent_item.get("target_column") or src_name).strip()
+        target_name = (
+            raw_target_name.lower()
+            if (destination_system or "").lower() == "databricks"
+            else raw_target_name
+        )
         canonical_type = str(
             agent_item.get("canonical_type")
             or (src_col.get("data_type") or "").split("(")[0].strip().upper()
@@ -87,7 +105,7 @@ def parse_agent_table_response(
 
         mapped_columns.append(
             {
-                "name": src_name.lower(),
+                "name": src_name,
                 "target_name": target_name,
                 "source_type": src_col.get("data_type"),
                 "canonical_type": canonical_type,

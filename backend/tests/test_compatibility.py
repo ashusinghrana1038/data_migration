@@ -5,6 +5,12 @@ from __future__ import annotations
 import json
 
 from backend.app.db.models import CanonicalObject
+from backend.app.engine.mapping.compatibility_engine import (
+    _apply_code_object_target_namespace,
+    _tables_in_foreign_key_order,
+    _target_schema_name,
+)
+from backend.app.engine.mapping.automapper.context_builder import build_table_mapping_context
 from backend.app.engine.mapping.automapper.response_parser import parse_agent_table_response
 from backend.app.engine.mapping.dependency_graph import build_dependency_graph, topological_sort_objects
 from backend.app.pathways.registry import get_pathway_registry
@@ -62,6 +68,98 @@ def test_sqlglot_view_translation() -> None:
     sql, warnings = pathway.translate_sql("SELECT NVL(a, 0), CURRENT_TIMESTAMP() FROM db.sch.tbl")
     assert "COALESCE" in sql.upper() or "NVL" in sql.upper()
     assert isinstance(warnings, list)
+
+
+def test_explicit_target_schema_prefixes_source_schema_namespace() -> None:
+    target_schema = _target_schema_name(
+        "TEST_DATABASE",
+        "APP",
+        "TEST_DATABASE",
+        use_direct_schema=False,
+        is_snowflake_target=False,
+        configured_target_schema="App",
+    )
+
+    assert target_schema == "app__app"
+
+
+def test_explicit_target_schema_prefixes_source_schema() -> None:
+    target_schema = _target_schema_name(
+        "TEST_DATABASE",
+        "APP",
+        "TEST_DATABASE",
+        use_direct_schema=False,
+        is_snowflake_target=False,
+        configured_target_schema="test_db",
+    )
+
+    assert target_schema == "test_db__app"
+
+
+def test_code_object_target_uses_configured_target_schema_namespace() -> None:
+    converted = {
+        "object_type": "function",
+        "target_fqn": "dep_dev_databricks.test_database__app.fn_clean_email",
+        "statements": [
+            "CREATE OR REPLACE FUNCTION dep_dev_databricks.test_database__app.fn_clean_email()"
+        ],
+        "artifacts": {
+            "dep_dev_databricks_test_database__app_fn_clean_email.py": "old namespace"
+        },
+    }
+
+    result = _apply_code_object_target_namespace(
+        converted, "dep_dev_databricks", "test_db__app"
+    )
+
+    assert result["target_fqn"] == "dep_dev_databricks.test_db__app.fn_clean_email"
+    assert "dep_dev_databricks.test_db__app.fn_clean_email" in result["statements"][0]
+    assert "dep_dev_databricks_test_db__app_fn_clean_email.py" in result["artifacts"]
+
+
+def test_fk_parent_table_is_mapped_before_child() -> None:
+    child = {
+        "fqn": "DB.APP.ORDERS",
+        "foreign_keys": [{"ref_table": "DB.APP.CUSTOMERS", "column": "CUSTOMER_ID"}],
+    }
+    parent = {"fqn": "DB.APP.CUSTOMERS", "foreign_keys": []}
+
+    ordered = _tables_in_foreign_key_order([child, parent])
+
+    assert [table["fqn"] for table in ordered] == ["DB.APP.CUSTOMERS", "DB.APP.ORDERS"]
+
+
+def test_automapper_context_includes_referenced_target_type_for_fk_child() -> None:
+    context = build_table_mapping_context(
+        source_system="snowflake",
+        destination_system="databricks",
+        source_fqn="DB.APP.ORDERS",
+        target_fqn="catalog.test_db__app.orders",
+        columns=[{"name": "CUSTOMER_ID", "data_type": "NUMBER", "precision": 38, "scale": 0}],
+        related_column_mappings=[
+            {
+                "child_column": "CUSTOMER_ID",
+                "referenced_source_fqn": "DB.APP.CUSTOMERS",
+                "referenced_column": "CUSTOMER_ID",
+                "required_target_type": "DECIMAL(38,0)",
+            }
+        ],
+    )
+
+    assert context["foreign_key_type_constraints"][0]["required_target_type"] == "DECIMAL(38,0)"
+
+
+def test_target_schema_defaults_to_source_database_and_schema() -> None:
+    target_schema = _target_schema_name(
+        "TEST_DATABASE",
+        "APP",
+        "TEST_DATABASE",
+        use_direct_schema=False,
+        is_snowflake_target=False,
+        configured_target_schema=None,
+    )
+
+    assert target_schema == "test_database__app"
 
 
 def test_topological_sort_orders_schema_table_view() -> None:

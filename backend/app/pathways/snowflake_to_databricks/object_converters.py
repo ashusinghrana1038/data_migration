@@ -17,6 +17,11 @@ def _target_fqn(source_fqn: str, target_catalog: str) -> str:
     return f"{target_catalog}.{db}__{sch}.{name}"
 
 
+def _quote_identifier(identifier: str) -> str:
+    """Quote a Spark SQL identifier without changing its source casing."""
+    return f"`{identifier.replace('`', '``')}`"
+
+
 def _rewrite_table_refs(sql: str, table_fqn_map: dict[str, str]) -> str:
     out = sql
     for src, tgt in table_fqn_map.items():
@@ -195,9 +200,13 @@ def convert_snowflake_object(
     if obj_type == "primary_key":
         tbl_fqn = (raw.get("table_fqn") or "").upper()
         tgt_table = table_fqn_map.get(tbl_fqn, tbl_fqn.lower())
-        col = (raw.get("column") or "").lower()
+        col = str(raw.get("column") or "")
         cname = re.sub(r"[^a-zA-Z0-9_]", "_", (raw.get("constraint_name") or f"pk_{col}").lower())
-        stmt = f"ALTER TABLE {tgt_table} ADD CONSTRAINT {cname} PRIMARY KEY ({col})" if tgt_table and col else ""
+        stmt = (
+            f"ALTER TABLE {tgt_table} ADD CONSTRAINT {cname} PRIMARY KEY ({_quote_identifier(col)})"
+            if tgt_table and col
+            else ""
+        )
         return {
             "object_type": obj_type,
             "source_fqn": source_fqn,
@@ -216,11 +225,12 @@ def convert_snowflake_object(
         ref_tbl = (raw.get("ref_table") or "").upper()
         tgt_table = table_fqn_map.get(tbl_fqn, tbl_fqn.lower())
         tgt_ref = table_fqn_map.get(ref_tbl, ref_tbl.lower())
-        col = (raw.get("column") or "").lower()
-        ref_col = (raw.get("ref_column") or "").lower()
+        col = str(raw.get("column") or "")
+        ref_col = str(raw.get("ref_column") or "")
         cname = re.sub(r"[^a-zA-Z0-9_]", "_", (raw.get("constraint_name") or f"fk_{col}").lower())
         stmt = (
-            f"ALTER TABLE {tgt_table} ADD CONSTRAINT {cname} FOREIGN KEY ({col}) REFERENCES {tgt_ref}({ref_col})"
+            f"ALTER TABLE {tgt_table} ADD CONSTRAINT {cname} FOREIGN KEY ({_quote_identifier(col)}) "
+            f"REFERENCES {tgt_ref}({_quote_identifier(ref_col)})"
             if tgt_table and tgt_ref and col and ref_col
             else ""
         )

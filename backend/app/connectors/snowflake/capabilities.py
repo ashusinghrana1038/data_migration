@@ -40,6 +40,10 @@ SNOWFLAKE_CAPABILITIES = ConnectorCapabilities(
         "VARIANT",
         "OBJECT",
         "ARRAY",
+        "GEOGRAPHY",
+        "GEOMETRY",
+        "VECTOR",
+        "REAL",
     ],
     limits={
         "max_varchar_bytes": 16777216,

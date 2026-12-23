@@ -24,6 +24,8 @@ def create_table_sql(target_fqn: str, columns: list[dict[str, Any]]) -> str:
             dtype = "NUMBER(38,0)"
         elif dtype == "DOUBLE":
             dtype = "FLOAT"
+        elif dtype == "VECTOR":
+            dtype = "VECTOR(FLOAT, 3)"
         nullable = "" if c.get("nullable", True) else " NOT NULL"
         col_defs.append(f'    "{name}" {dtype}{nullable}')
     body = ",\n".join(col_defs)
@@ -42,7 +44,7 @@ def build_copy_into_snowflake_sql(
     needs_json_parse = bool(
         table_columns
         and any(
-            dt.upper().startswith(("OBJECT", "ARRAY", "VARIANT"))
+            dt.upper().startswith(("OBJECT", "ARRAY", "VARIANT", "VECTOR"))
             for _, dt in table_columns
         )
     )
@@ -58,6 +60,8 @@ def build_copy_into_snowflake_sql(
                 select_exprs.append(f"TRY_PARSE_JSON({src_ref})::ARRAY")
             elif dt_up.startswith("VARIANT"):
                 select_exprs.append(f"TRY_PARSE_JSON({src_ref})")
+            elif dt_up.startswith("VECTOR"):
+                select_exprs.append(f"TRY_PARSE_JSON({src_ref})::{dt_up}")
             else:
                 select_exprs.append(src_ref)
         select_sql = ", ".join(select_exprs)
