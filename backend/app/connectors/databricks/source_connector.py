@@ -178,7 +178,7 @@ class DatabricksSourceConnector(SourceConnector):
                 # Functions & Procedures (Unity Catalog routines)
                 try:
                     _, routine_rows = self._execute_sql(
-                        f"SELECT routine_name, routine_type, routine_definition, data_type "
+                        f"SELECT routine_name, routine_type, routine_definition, data_type, specific_name "
                         f"FROM `{catalog}`.information_schema.routines "
                         f"WHERE routine_schema = '{sch}'"
                     )
@@ -189,6 +189,24 @@ class DatabricksSourceConnector(SourceConnector):
                         rtype = "procedure" if str(row[1]).upper() == "PROCEDURE" else "function"
                         rdef = str(row[2] or "") if len(row) > 2 else ""
                         ret_type = str(row[3] or "") if len(row) > 3 else ""
+                        specific_name = str(row[4] or rname) if len(row) > 4 else rname
+                        arg_signature = "()"
+                        try:
+                            _, parameter_rows = self._execute_sql(
+                                f"SELECT parameter_name, data_type "
+                                f"FROM `{catalog}`.information_schema.parameters "
+                                f"WHERE specific_schema = '{sch}' AND specific_name = '{specific_name}' "
+                                f"AND parameter_mode IN ('IN', 'INOUT') "
+                                f"ORDER BY ordinal_position"
+                            )
+                            parameters = [
+                                f"{str(param[0])} {str(param[1])}"
+                                for param in parameter_rows
+                                if param and len(param) > 1 and param[0]
+                            ]
+                            arg_signature = f"({', '.join(parameters)})"
+                        except Exception:  # noqa: BLE001 - routines can be visible without parameter metadata
+                            pass
                         code_objects.append(
                             {
                                 "object_type": rtype,
@@ -197,6 +215,8 @@ class DatabricksSourceConnector(SourceConnector):
                                 "raw": {
                                     "data_type": ret_type,
                                     "body": rdef,
+                                    "argument_signature": arg_signature,
+                                    "language": "SQL",
                                 },
                             }
                         )
