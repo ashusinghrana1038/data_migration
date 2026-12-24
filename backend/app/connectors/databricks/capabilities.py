@@ -15,6 +15,7 @@ DATABRICKS_CAPABILITIES = ConnectorCapabilities(
     supports_constraints=True,  # Informational PK/FK in Unity Catalog
     bulk_mechanism="COPY INTO / Delta",
     supported_types=[
+        "LONG",
         "BIGINT",
         "INT",
         "SMALLINT",

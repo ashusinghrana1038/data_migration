@@ -13,6 +13,11 @@ def translate_databricks_to_snowflake(sql: str) -> tuple[str, list[str]]:
     if not text:
         return "", []
 
+    # Procedural scripting blocks (BEGIN ... DECLARE ... END) are not supported by SQLGlot's query parser
+    upper = text.upper()
+    if upper.startswith("BEGIN") or ("DECLARE " in upper and "BEGIN" in upper):
+        return text, []
+
     warnings: list[str] = []
     try:
         trees = sqlglot.parse(text, read="databricks", error_level=ErrorLevel.RAISE)
