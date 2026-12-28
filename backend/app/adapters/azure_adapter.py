@@ -106,6 +106,31 @@ class AzureStorageAdapter(StorageAdapter):
             fs.get_file_client(p).delete_file()
         return len(paths)
 
+    def get_snowflake_sas_url(self, uri: str, hours: int = 2) -> tuple[str, str] | None:
+        """Return (azure:// blob URL, SAS token) for Snowflake native COPY INTO bulk unload/load."""
+        if not self.account_name:
+            return None
+        cred = self._resolve_credential()
+        if not isinstance(cred, str) or not cred:
+            return None
+        try:
+            from datetime import datetime, timedelta, timezone
+            from azure.storage.blob import ContainerSasPermissions, generate_container_sas
+
+            container, path = self._parse_uri(uri, self.container)
+            sas = generate_container_sas(
+                account_name=self.account_name,
+                container_name=container,
+                account_key=cred,
+                permission=ContainerSasPermissions(read=True, write=True, list=True, delete=True),
+                expiry=datetime.now(timezone.utc) + timedelta(hours=hours),
+            )
+            azure_url = f"azure://{self.account_name}.blob.core.windows.net/{container}/{path.strip('/')}"
+            return azure_url, sas
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not generate Azure SAS token for Snowflake COPY INTO: %s", exc)
+            return None
+
 
 class AzureComputeAdapter(ComputeAdapter):
     """Dispatches Python worker jobs (Container Apps) and PySpark jobs (Databricks Workflows)."""

@@ -381,7 +381,14 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
                             )}
                           </td>
                           <td>{r.num_partitions ?? r.partition_count ?? r.partitions ?? 1}</td>
-                          <td>{r.partition_rows ?? r.row_count ?? '—'}</td>
+                          <td>
+                            {(() => {
+                              const raw = r.row_count != null && r.partition_rows != null
+                                ? Math.min(r.partition_rows, r.row_count)
+                                : (r.partition_rows ?? r.row_count);
+                              return raw != null ? Number(raw).toLocaleString() : '—';
+                            })()}
+                          </td>
                           <td>
                             <StatusPill variant={r.use_spark ? 'info' : 'neutral'}>
                               {r.use_spark ? 'PySpark' : 'Direct'}

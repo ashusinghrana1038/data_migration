@@ -122,6 +122,7 @@ class DatabricksSourceConnector(SourceConnector):
                     )
                 else:
                     size_bytes = 0
+                    row_count = 0
                     try:
                         detail_cols, detail_rows = self._execute_sql(f"DESCRIBE DETAIL `{catalog}`.`{sch}`.`{tname}`")
                         if detail_rows and detail_cols:
@@ -130,10 +131,17 @@ class DatabricksSourceConnector(SourceConnector):
                                 size_bytes = int(detail_rows[0][col_idx["sizeinbytes"]])
                     except Exception:
                         pass
+                    try:
+                        _, cnt_rows = self._execute_sql(f"SELECT COUNT(*) FROM `{catalog}`.`{sch}`.`{tname}`")
+                        if cnt_rows and cnt_rows[0] and cnt_rows[0][0] is not None:
+                            row_count = int(cnt_rows[0][0])
+                    except Exception:
+                        pass
                     tables_map[fqn] = TableMetadata(
                         database=catalog,
                         schema=sch,
                         name=tname,
+                        row_count=row_count,
                         size_bytes=size_bytes,
                     )
 

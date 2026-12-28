@@ -122,6 +122,31 @@ class SnowflakeDestinationConnector(DestinationConnector):
             table_columns = []
 
         for uri in staging_uris:
+            # GB-scale path: native Snowflake COPY INTO from ADLS via short-lived SAS token
+            has_complex = any(
+                dt.upper().startswith(("OBJECT", "ARRAY", "VARIANT", "VECTOR"))
+                for _, dt in table_columns
+            )
+            if not has_complex and hasattr(storage, "get_snowflake_sas_url"):
+                sas_info = storage.get_snowflake_sas_url(uri)
+                if sas_info:
+                    azure_url, sas_token = sas_info
+                    copy_sql = (
+                        f"COPY INTO {quoted_fqn}\n"
+                        f"FROM '{azure_url}/'\n"
+                        f"CREDENTIALS = (AZURE_SAS_TOKEN = '{sas_token}')\n"
+                        f"PATTERN = '.*[.]parquet'\n"
+                        f"FILE_FORMAT = (TYPE = PARQUET)\n"
+                        f"MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE"
+                    )
+                    rows = self._execute_sql(copy_sql)
+                    if rows and len(rows[0]) > 3:
+                        try:
+                            total_loaded += int(rows[0][3])
+                        except (TypeError, ValueError):
+                            pass
+                    continue
+
             file_uris = (
                 [p for p in storage.list_objects(uri) if p.lower().endswith(".parquet")]
                 if not uri.lower().endswith(".parquet")

@@ -21,12 +21,25 @@ def build_partition_query(table: TableMetadata, partition: PartitionSpec) -> str
     return base
 
 
+SNOWFLAKE_PARQUET_COMPRESSIONS = {"AUTO", "LZO", "SNAPPY", "NONE"}
+
+
+def resolve_parquet_compression(requested: str = "SNAPPY") -> str:
+    """Return a Snowflake-supported Parquet compression codec, falling back to SNAPPY."""
+    codec = (requested or "SNAPPY").strip().upper()
+    return codec if codec in SNOWFLAKE_PARQUET_COMPRESSIONS else "SNAPPY"
+
+
 def build_copy_into_unload_sql(
     table_fqn: str,
     stage_location: str,
-    file_format: str = "TYPE = PARQUET COMPRESSION = ZSTD",
+    file_format: str | None = None,
+    compression: str = "SNAPPY",
 ) -> str:
     """Build native Snowflake COPY INTO <stage> statement for large-table unload."""
+    if file_format is None:
+        resolved = resolve_parquet_compression(compression)
+        file_format = f"TYPE = PARQUET COMPRESSION = {resolved}"
     return (
         f"COPY INTO '{stage_location}' FROM {table_fqn} "
         f"FILE_FORMAT = ({file_format}) HEADER = TRUE OVERWRITE = TRUE"

@@ -334,6 +334,53 @@ class SnowflakeSourceConnector(SourceConnector):
         storage: StorageAdapter,
     ) -> ExtractResult:
         conn = self._require_conn()
+        safe_table = table.fqn.replace(".", "/")
+        rel_dir = f"{staging_prefix.rstrip('/')}/{safe_table}/part-{partition.partition_index:04d}"
+
+        # GB-scale path: Snowflake native COPY INTO ADLS external stage (zero Python RAM)
+        if hasattr(storage, "get_snowflake_sas_url"):
+            sas_info = storage.get_snowflake_sas_url(rel_dir)
+            if sas_info:
+                azure_url, sas_token = sas_info
+                sql_select = build_partition_query(table, partition)
+                if table.columns and any(
+                    any(t in (c.data_type or "").upper() for t in ("TIMESTAMP", "VECTOR", "GEOGRAPHY", "GEOMETRY"))
+                    for c in table.columns
+                ):
+                    proj = []
+                    for c in table.columns:
+                        col_id = f'"{c.name.replace(chr(34), chr(34) * 2)}"'
+                        dt = (c.data_type or "").upper()
+                        if "TIMESTAMP" in dt:
+                            proj.append(f"TO_TIMESTAMP_NTZ({col_id}) AS {col_id}")
+                        elif any(t in dt for t in ("VECTOR", "GEOGRAPHY", "GEOMETRY")):
+                            proj.append(f"TO_VARCHAR({col_id}) AS {col_id}")
+                        else:
+                            proj.append(col_id)
+                    sql_select = f"SELECT {', '.join(proj)} FROM ({sql_select}) _dep_unload"
+                unload_sql = (
+                    f"COPY INTO '{azure_url}/' FROM ({sql_select}) "
+                    f"CREDENTIALS = (AZURE_SAS_TOKEN = '{sas_token}') "
+                    f"FILE_FORMAT = (TYPE = PARQUET COMPRESSION = SNAPPY) "
+                    f"HEADER = TRUE OVERWRITE = TRUE"
+                )
+                with conn.cursor() as cur:
+                    cur.execute(unload_sql)
+                    rows = cur.fetchall()
+                row_count = int(rows[0][0]) if (rows and rows[0] and rows[0][0] is not None) else 0
+                abfss_dir = (
+                    f"abfss://{storage.container}@{storage.account_name}.dfs.core.windows.net/"
+                    f"{rel_dir.lstrip('/')}"
+                )
+                return ExtractResult(
+                    table_fqn=table.fqn,
+                    partition_index=partition.partition_index,
+                    staging_uri=abfss_dir,
+                    row_count=row_count,
+                    checksum=None,
+                )
+
+        # Fallback path when no ADLS account key / SAS token is configured
         sql = build_partition_query(table, partition)
         with conn.cursor() as cur:
             cur.execute(sql)
