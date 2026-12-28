@@ -34,10 +34,15 @@ def run_transform_and_stage(
     overwrite: bool = False,
     dq_rules: list[dict[str, Any]] | None = None,
     quarantine_uri: str | None = None,
+    source_table_fqn: str | None = None,
 ) -> dict[str, Any]:
-    """Read staged Parquet files, apply transforms/DQ, write staging/Delta, and return summary."""
-    log.info("Reading %d staged Parquet file(s) for %s: %s", len(input_uris), target_table_fqn, input_uris)
-    df = spark.read.parquet(*input_uris)
+    """Read staged Parquet files (or Delta table directly), apply transforms/DQ, write staging/Delta."""
+    if source_table_fqn:
+        log.info("Reading Delta source table directly in Spark: %s -> %s", source_table_fqn, target_table_fqn)
+        df = spark.table(source_table_fqn)
+    else:
+        log.info("Reading %d staged Parquet file(s) for %s: %s", len(input_uris), target_table_fqn, input_uris)
+        df = spark.read.parquet(*input_uris)
     transformed = apply_column_transforms(df, column_mappings)
     rows_read = transformed.count()
     good_df, bad_df = apply_quality_rules(transformed, dq_rules or [])
@@ -126,6 +131,7 @@ def main() -> None:
             overwrite=bool(item.get("overwrite", False)),
             dq_rules=item.get("dq_rules", []),
             quarantine_uri=item.get("quarantine_uri"),
+            source_table_fqn=item.get("source_table_fqn"),
         )
         for item in manifest.get("items", [])
     ]

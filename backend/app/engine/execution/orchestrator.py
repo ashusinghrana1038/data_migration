@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.app.connectors.base import PartitionSpec, TableMetadata
+from backend.app.connectors.base import ColumnMetadata, PartitionSpec, TableMetadata
 from backend.app.connectors.databricks.metadata_queries import add_primary_key_sql, create_view_sql
 from backend.app.connectors.registry import ConnectorRegistry, get_connector_registry
 from backend.app.core.exceptions import ConflictError
@@ -228,7 +228,10 @@ class MigrationOrchestrator:
             if obj.object_type != "table":
                 continue
             strategy = plan.partition_strategies.get(obj.source_fqn, {})
+            key_column = strategy.get("key_column") or strategy.get("partition_column")
             num_parts = int(strategy.get("num_partitions", 1))
+            if not key_column and num_parts > 1:
+                num_parts = 1
             part_rows = int(strategy.get("partition_rows", 1))
             for idx in range(num_parts):
                 if (obj.source_fqn, idx) in existing_keys:
@@ -370,33 +373,45 @@ class MigrationOrchestrator:
             tbl_meta = self._to_table_metadata(obj)
 
             # Step 6: Extract & stage only PENDING or FAILED partitions
-            for pm in manifests:
-                if pm.status == PartitionStatus.LOADED.value:
-                    continue
-                if pm.status != PartitionStatus.STAGED.value or not pm.staging_uri:
-                    migration.current_step = 6
-                    db.commit()
-                    try:
-                        spec = PartitionSpec(
-                            table_fqn=table_fqn,
-                            partition_index=pm.partition_index,
-                            range_start=pm.range_start,
-                            range_end=pm.range_end,
-                        )
-                        res = src.extract_data(tbl_meta, spec, staging_prefix, adapters.storage)
-                        pm.staging_uri = res.staging_uri
-                        pm.row_count = res.row_count
-                        pm.checksum = res.checksum
+            direct_spark_read = (
+                migration.source_type.lower() == "databricks" and use_spark_batch
+            )
+            if direct_spark_read:
+                for pm in manifests:
+                    if pm.status != PartitionStatus.LOADED.value:
                         pm.status = PartitionStatus.STAGED.value
                         pm.error_message = None
+                db.commit()
+            else:
+                for pm in manifests:
+                    if pm.status == PartitionStatus.LOADED.value:
+                        continue
+                    if pm.status != PartitionStatus.STAGED.value or not pm.staging_uri:
                         migration.current_step = 6
                         db.commit()
-                    except Exception as exc:
-                        pm.status = PartitionStatus.FAILED.value
-                        pm.retry_count += 1
-                        pm.error_message = str(exc)
-                        db.commit()
-                        raise
+                        try:
+                            strategy = plan.partition_strategies.get(table_fqn, {})
+                            spec = PartitionSpec(
+                                table_fqn=table_fqn,
+                                partition_index=pm.partition_index,
+                                key_column=strategy.get("key_column") or strategy.get("partition_column"),
+                                range_start=pm.range_start,
+                                range_end=pm.range_end,
+                            )
+                            res = src.extract_data(tbl_meta, spec, staging_prefix, adapters.storage)
+                            pm.staging_uri = res.staging_uri
+                            pm.row_count = res.row_count
+                            pm.checksum = res.checksum
+                            pm.status = PartitionStatus.STAGED.value
+                            pm.error_message = None
+                            migration.current_step = 6
+                            db.commit()
+                        except Exception as exc:
+                            pm.status = PartitionStatus.FAILED.value
+                            pm.retry_count += 1
+                            pm.error_message = str(exc)
+                            db.commit()
+                            raise
 
             # Write manifest.json for the table
             self.dispatcher.write_table_manifest(
@@ -419,14 +434,22 @@ class MigrationOrchestrator:
             if to_load:
                 uris = [pm.staging_uri for pm in to_load if pm.staging_uri]
                 if use_spark_batch:
-                    transformed_uri = (
-                        f"{uris[0].rsplit('/', 1)[0]}/transformed"
-                        if (migration.destination_type != "databricks" and uris)
+                    storage_acct = getattr(adapters.storage, "account_name", "")
+                    storage_cont = getattr(adapters.storage, "container", "")
+                    abs_table_base = (
+                        uris[0].rsplit("/", 1)[0]
+                        if uris
                         else (
-                            f"{staging_prefix}/{table_fqn.replace('.', '/')}/transformed"
-                            if migration.destination_type != "databricks"
-                            else None
+                            f"abfss://{storage_cont}@{storage_acct}.dfs.core.windows.net/"
+                            f"{staging_prefix.strip('/')}/{table_fqn.replace('.', '/')}"
+                            if (storage_acct and storage_cont)
+                            else f"{staging_prefix}/{table_fqn.replace('.', '/')}"
                         )
+                    )
+                    transformed_uri = (
+                        f"{abs_table_base}/transformed"
+                        if migration.destination_type != "databricks"
+                        else None
                     )
                     from backend.app.db.models import DataQualityRule
 
@@ -439,11 +462,7 @@ class MigrationOrchestrator:
                         )
                         .all()
                     )
-                    quarantine_uri = (
-                        f"{uris[0].rsplit('/', 1)[0]}/quarantine"
-                        if uris
-                        else f"{staging_prefix}/{table_fqn.replace('.', '/')}/quarantine"
-                    )
+                    quarantine_uri = f"{abs_table_base}/quarantine"
                     raw_cols = obj.target_schema.get("columns", [])
                     if migration.destination_type.lower() == "snowflake":
                         from backend.app.pathways.databricks_to_snowflake.dialect import (
@@ -461,6 +480,7 @@ class MigrationOrchestrator:
                     spark_batch_items.append(
                         {
                             "table_fqn": table_fqn,
+                            "source_table_fqn": table_fqn if direct_spark_read else None,
                             "target_fqn": obj.target_fqn,
                             "staging_uris": uris,
                             "transformed_staging_uri": transformed_uri,
@@ -584,10 +604,23 @@ class MigrationOrchestrator:
     @staticmethod
     def _to_table_metadata(obj: CanonicalObject) -> TableMetadata:
         parts = obj.source_fqn.split(".")
+        raw_cols = obj.source_schema.get("columns", []) or []
+        cols = [
+            ColumnMetadata(
+                name=c["name"],
+                data_type=c.get("data_type", ""),
+                nullable=bool(c.get("nullable", True)),
+                precision=c.get("precision"),
+                scale=c.get("scale"),
+            )
+            for c in raw_cols
+            if isinstance(c, dict) and c.get("name")
+        ]
         return TableMetadata(
             database=parts[0] if len(parts) >= 3 else "default",
             schema=parts[1] if len(parts) >= 2 else "default",
             name=parts[-1],
+            columns=cols,
             row_count=int(obj.source_schema.get("row_count", 0)),
             size_bytes=int(obj.source_schema.get("size_bytes", 0)),
         )

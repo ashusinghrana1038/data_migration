@@ -82,13 +82,19 @@ class MigrationPlanner:
                 row_count = int(obj.source_schema.get("row_count", 0))
                 size_bytes = int(obj.source_schema.get("size_bytes", 0))
                 strategy = pathway.choose_execution_strategy(row_count, size_bytes, defaults)
-                num_partitions = max(1, math.ceil(max(row_count, 1) / strategy.partition_rows))
+                key_column = self._pick_partition_key_column(obj.source_schema)
+                num_partitions = (
+                    max(1, math.ceil(max(row_count, 1) / strategy.partition_rows))
+                    if key_column
+                    else 1
+                )
 
                 partition_strategies[obj.source_fqn] = {
                     "target_fqn": obj.target_fqn,
                     "mode": strategy.mode,
                     "partition_rows": strategy.partition_rows,
                     "num_partitions": num_partitions,
+                    "key_column": key_column,
                     "use_spark": strategy.use_spark,
                     "bulk_loader": strategy.bulk_loader,
                 }
@@ -172,3 +178,28 @@ class MigrationPlanner:
 
         WaveService().generate_waves(migration, db)
         return plan
+
+    @staticmethod
+    def _pick_partition_key_column(source_schema: dict) -> str | None:
+        """Select a numeric/integer column suitable for range partitioning."""
+        cols = (source_schema or {}).get("columns") or []
+        numeric_tokens = ("INT", "LONG", "NUMBER", "DECIMAL", "NUMERIC")
+        pks = {str(p).upper() for p in ((source_schema or {}).get("primary_keys") or [])}
+
+        def is_integer_like(col: dict) -> bool:
+            dt = str(col.get("data_type") or "").upper()
+            if not any(tok in dt for tok in numeric_tokens):
+                return False
+            scale = col.get("scale")
+            return scale is None or int(scale) == 0
+
+        for c in cols:
+            if isinstance(c, dict) and c.get("name"):
+                if str(c["name"]).upper() in pks and is_integer_like(c):
+                    return str(c["name"])
+        for c in cols:
+            if isinstance(c, dict) and c.get("name"):
+                name_u = str(c["name"]).upper()
+                if (name_u == "ID" or name_u.endswith("_ID")) and is_integer_like(c):
+                    return str(c["name"])
+        return None
