@@ -1,9 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MdDelete } from 'react-icons/md';
+import { migrationApi } from '../../services/migrationApi';
+import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { StatusPill } from '../../shared/components/StatusPill';
+import { formatSystemName, mapBackendMigrationToUi } from '../../utils/migrationMapper';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 const COLLAPSE_DURATION_MS = 280;
+const PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+function buildPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  if (start > 2) pages.push('ellipsis-left');
+  for (let p = start; p <= end; p += 1) {
+    pages.push(p);
+  }
+  if (end < totalPages - 1) pages.push('ellipsis-right');
+  pages.push(totalPages);
+  return pages;
+}
+
+function formatPathwayOption(raw) {
+  const [src, dst] = String(raw || '').split('->');
+  if (!src || !dst) return raw;
+  return `${formatSystemName(src)} → ${formatSystemName(dst)}`;
+}
 
 export function MigrationsPage({
   migrations,
@@ -15,11 +41,33 @@ export function MigrationsPage({
   const [statusFilter, setStatusFilter] = useState('All');
   const [pathwayFilter, setPathwayFilter] = useState('All pathways');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [isLoadingPage, setIsLoadingPage] = useState(true);
+  const [pageState, setPageState] = useState({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 10,
+    total_pages: 1,
+    counts: { All: 0, Running: 0, 'Needs approval': 0, Failed: 0, Completed: 0 },
+    pathways: [],
+  });
+
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [exitingRows, setExitingRows] = useState({});
   const [collapsingIds, setCollapsingIds] = useState(() => new Set());
   const timersRef = useRef([]);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => clearTimeout(id);
+  }, [search]);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -28,24 +76,72 @@ export function MigrationsPage({
     };
   }, []);
 
-  const counts = useMemo(() => {
-    return {
-      All: migrations.length,
-      Running: migrations.filter((m) => m.lifecycle === 'RUNNING' || m.lifecycle === 'VALIDATING').length,
-      'Needs approval': migrations.filter((m) => m.lifecycle === 'PLANNING').length,
-      Failed: migrations.filter((m) => m.lifecycle === 'FAILED' || m.lifecycle === 'CANCELLED').length,
-      Completed: migrations.filter((m) => m.lifecycle === 'COMPLETED').length,
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setIsLoadingPage(true);
+      try {
+        const res = await migrationApi.listMigrationsPage(
+          {
+            page,
+            pageSize,
+            status: statusFilter,
+            pathway: pathwayFilter,
+            search: debouncedSearch,
+          },
+          { skipLoader: true },
+        );
+        if (cancelled || !res) return;
+        const mappedItems = Array.isArray(res.items)
+          ? res.items.map(mapBackendMigrationToUi)
+          : [];
+        setPageState({
+          items: mappedItems,
+          total: Number(res.total ?? mappedItems.length),
+          page: Number(res.page ?? page),
+          page_size: Number(res.page_size ?? pageSize),
+          total_pages: Number(res.total_pages ?? 1),
+          counts: res.counts || { All: 0, Running: 0, 'Needs approval': 0, Failed: 0, Completed: 0 },
+          pathways: Array.isArray(res.pathways) ? res.pathways : [],
+        });
+        if (res.page && res.page !== page) {
+          setPage(res.page);
+        }
+      } catch {
+        if (!cancelled) {
+          setPageState((prev) => ({ ...prev, items: [] }));
+        }
+      } finally {
+        if (!cancelled) setIsLoadingPage(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
     };
-  }, [migrations]);
+  }, [page, pageSize, statusFilter, pathwayFilter, debouncedSearch, reloadTick, migrations.length]);
 
-  const pathways = useMemo(() => {
-    const unique = Array.from(new Set(migrations.map((m) => m.pathway)));
-    return ['All pathways', ...unique];
-  }, [migrations]);
+  const counts = useMemo(
+    () => ({
+      All: pageState.counts?.All ?? 0,
+      Running: pageState.counts?.Running ?? 0,
+      'Needs approval': pageState.counts?.['Needs approval'] ?? 0,
+      Failed: pageState.counts?.Failed ?? 0,
+      Completed: pageState.counts?.Completed ?? 0,
+    }),
+    [pageState.counts],
+  );
 
-  const mergedMigrations = useMemo(() => {
-    const liveIds = new Set(migrations.map((m) => m.id));
-    const list = [...migrations];
+  const pathwayOptions = useMemo(() => {
+    return (pageState.pathways || []).map((raw) => ({
+      value: raw,
+      label: formatPathwayOption(raw),
+    }));
+  }, [pageState.pathways]);
+
+  const visibleItems = useMemo(() => {
+    const liveIds = new Set(pageState.items.map((m) => m.id));
+    const list = [...pageState.items];
     Object.values(exitingRows).forEach(({ row, index }) => {
       if (!liveIds.has(row.id)) {
         const insertAt = Math.min(index, list.length);
@@ -53,31 +149,12 @@ export function MigrationsPage({
       }
     });
     return list;
-  }, [migrations, exitingRows]);
-
-  const filtered = useMemo(() => {
-    return mergedMigrations.filter((m) => {
-      if (statusFilter === 'Running' && m.lifecycle !== 'RUNNING' && m.lifecycle !== 'VALIDATING') return false;
-      if (statusFilter === 'Needs approval' && m.lifecycle !== 'PLANNING') return false;
-      if (statusFilter === 'Failed' && m.lifecycle !== 'FAILED' && m.lifecycle !== 'CANCELLED') return false;
-      if (statusFilter === 'Completed' && m.lifecycle !== 'COMPLETED') return false;
-      if (pathwayFilter !== 'All pathways' && m.pathway !== pathwayFilter) return false;
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        return (
-          m.id.toLowerCase().includes(q) ||
-          m.name.toLowerCase().includes(q) ||
-          m.pathway.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [mergedMigrations, statusFilter, pathwayFilter, search]);
+  }, [pageState.items, exitingRows]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || isDeleting) return;
     const target = deleteTarget;
-    const rowIndex = Math.max(0, migrations.findIndex((m) => m.id === target.id));
+    const rowIndex = Math.max(0, visibleItems.findIndex((m) => m.id === target.id));
 
     setIsDeleting(true);
     setExitingRows((prev) => ({
@@ -115,13 +192,14 @@ export function MigrationsPage({
         next.delete(target.id);
         return next;
       });
+      setReloadTick((t) => t + 1);
     }, COLLAPSE_DURATION_MS);
     timersRef.current.push(timer);
   };
 
   const handleExportCsv = () => {
     const header = 'ID,Name,Pathway,Type,Status,Step,Cloud,Updated\n';
-    const rows = filtered
+    const rows = visibleItems
       .map(
         (m) =>
           `"${m.id}","${m.name}","${m.pathway}","${m.type}","${m.status}",${m.current_step},"${m.cloud_target}","${m.updated}"`,
@@ -131,10 +209,14 @@ export function MigrationsPage({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'waypoint-migrations.csv';
+    link.download = `waypoint-migrations-page-${pageState.page}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
+
+  const startRow = pageState.total === 0 ? 0 : (pageState.page - 1) * pageState.page_size + 1;
+  const endRow = Math.min(pageState.total, pageState.page * pageState.page_size);
+  const pageNumbers = buildPageNumbers(pageState.page, pageState.total_pages);
 
   return (
     <div className="wp-page">
@@ -142,7 +224,7 @@ export function MigrationsPage({
         <div>
           <h1 className="wp-page-title">Migrations</h1>
           <p className="wp-page-subtitle">
-            Every migration, whatever the pathway. Status follows the lifecycle: Created, Discovering, Planning, Approved, Running, Validating, then Completed or Failed.
+            Every migration, newest updated/created first. Status follows the lifecycle: Created, Discovering, Planning, Approved, Running, Validating, then Completed or Failed.
           </p>
         </div>
         <div className="wp-header-actions">
@@ -173,7 +255,10 @@ export function MigrationsPage({
                 key={label}
                 type="button"
                 className={`wp-filter-pill ${statusFilter === label ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter(label)}
+                onClick={() => {
+                  setStatusFilter(label);
+                  setPage(1);
+                }}
               >
                 <span>{label}</span>
                 <span style={{ opacity: 0.75 }}>{count}</span>
@@ -182,16 +267,21 @@ export function MigrationsPage({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {isLoadingPage && <BouncingLoader size="sm" label="Loading migrations" />}
             <select
               aria-label="Filter by pathway"
               className="wp-select"
               style={{ width: 190 }}
               value={pathwayFilter}
-              onChange={(e) => setPathwayFilter(e.target.value)}
+              onChange={(e) => {
+                setPathwayFilter(e.target.value);
+                setPage(1);
+              }}
             >
-              {pathways.map((p) => (
-                <option key={p} value={p}>
-                  {p}
+              <option value="All pathways">All pathways</option>
+              {pathwayOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -201,7 +291,10 @@ export function MigrationsPage({
               style={{ width: 210 }}
               placeholder="Filter by name or ID"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               aria-label="Filter migrations by name or ID"
             />
           </div>
@@ -222,14 +315,14 @@ export function MigrationsPage({
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--color-text-muted)' }}>
-                    No migrations match the current filter.
+                    {isLoadingPage ? 'Loading migrations...' : 'No migrations match the current filter.'}
                   </td>
                 </tr>
               ) : (
-                filtered.map((m) => {
+                visibleItems.map((m) => {
                   const isCollapsing = collapsingIds.has(m.id);
                   const progressVariant =
                     m.lifecycle === 'CANCELLED'
@@ -322,15 +415,77 @@ export function MigrationsPage({
             padding: '12px 16px',
             borderTop: '1px solid var(--color-border-light)',
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: 12,
             fontSize: '0.8rem',
             color: 'var(--color-text-muted)',
           }}
         >
-          <span>
-            Showing {filtered.length} of {migrations.length} migrations
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span>
+              Showing {startRow}–{endRow} of {pageState.total} migrations
+            </span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>Rows</span>
+              <select
+                aria-label="Rows per page"
+                className="wp-select"
+                style={{ width: 68, height: 28, padding: '2px 6px', fontSize: '0.78rem' }}
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+              >
+                {PAGE_SIZE_OPTIONS.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="wp-btn wp-btn--secondary wp-btn--sm"
+              disabled={pageState.page <= 1 || isLoadingPage}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </button>
+            {pageNumbers.map((item) =>
+              typeof item === 'string' ? (
+                <span key={item} style={{ padding: '0 4px' }}>
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  className={`wp-btn wp-btn--sm ${
+                    item === pageState.page ? 'wp-btn--primary' : 'wp-btn--secondary'
+                  }`}
+                  style={{ minWidth: 32, padding: '0 8px' }}
+                  disabled={isLoadingPage}
+                  onClick={() => setPage(item)}
+                >
+                  {item}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              className="wp-btn wp-btn--secondary wp-btn--sm"
+              disabled={pageState.page >= pageState.total_pages || isLoadingPage}
+              onClick={() => setPage((p) => Math.min(pageState.total_pages, p + 1))}
+            >
+              Next
+            </button>
+          </div>
         </div>
       </section>
 

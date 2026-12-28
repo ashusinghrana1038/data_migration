@@ -119,6 +119,16 @@ export const migrationApi = {
     return res.data;
   },
 
+  async testSourceConnector(payload = {}) {
+    const res = await migratorHttp.post('/connectors/source/test', payload);
+    return res.data;
+  },
+
+  async testDestinationConnector(payload = {}) {
+    const res = await migratorHttp.post('/connectors/destination/test', payload);
+    return res.data;
+  },
+
   async listConnectorDatabases(connectorId, options = {}) {
     const res = await migratorHttp.get(`/connectors/${connectorId}/databases`, {
       skipLoader: options.skipLoader ?? true,
@@ -145,6 +155,20 @@ export const migrationApi = {
     return res.data;
   },
 
+  async listMigrationsPage(params = {}, options = {}) {
+    const res = await migratorHttp.get('/migrations', {
+      params: {
+        page: params.page ?? 1,
+        page_size: params.pageSize ?? 10,
+        ...(params.status && params.status !== 'All' ? { status: params.status } : {}),
+        ...(params.pathway && params.pathway !== 'All pathways' ? { pathway: params.pathway } : {}),
+        ...(params.search?.trim() ? { search: params.search.trim() } : {}),
+      },
+      skipLoader: options.skipLoader ?? true,
+    });
+    return res.data;
+  },
+
   async getMigration(migrationId, options = {}) {
     const res = await migratorHttp.get(`/migrations/${migrationId}`, {
       skipLoader: options.skipLoader,
@@ -164,6 +188,16 @@ export const migrationApi = {
   // 3. Discovery, Mappings & Dependency Graph
   async testConnections(migrationId) {
     const res = await migratorHttp.post(`/migrations/${migrationId}/connections/test`);
+    return res.data;
+  },
+
+  async testMigrationSourceConnection(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/connections/test/source`);
+    return res.data;
+  },
+
+  async testMigrationDestinationConnection(migrationId) {
+    const res = await migratorHttp.post(`/migrations/${migrationId}/connections/test/destination`);
     return res.data;
   },
 
@@ -407,6 +441,15 @@ export const migrationApi = {
     const res = await migratorHttp.post(
       `/migrations/${migrationId}/quarantine/${recordId}/promote`,
       { status },
+    );
+    return res.data;
+  },
+
+  async bulkDecideQuarantineRecords(migrationId, status, recordIds = null) {
+    const payload = recordIds ? { status, record_ids: recordIds } : { status };
+    const res = await migratorHttp.post(
+      `/migrations/${migrationId}/quarantine/bulk-decision`,
+      payload,
     );
     return res.data;
   },

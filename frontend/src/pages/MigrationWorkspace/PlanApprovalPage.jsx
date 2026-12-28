@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) {
@@ -124,9 +124,7 @@ export function PlanApprovalPage({ migration, session, onNavigate, onRefresh }) 
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 5 OF 9 · PLAN & WAVES</span>
-          </div>
+          <StepEyebrow stepNum={5} stepName="PLAN & WAVES" migration={migration} />
           <h1 className="wp-page-title">
             Migration plan {plan ? `v${plan.version}` : ''}
           </h1>

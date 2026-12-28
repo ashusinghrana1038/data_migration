@@ -58,6 +58,16 @@ class MigrationResponse(BaseModel):
     updated_at: datetime
 
 
+class PaginatedMigrationsResponse(BaseModel):
+    items: list[MigrationResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    counts: dict[str, int] = Field(default_factory=dict)
+    pathways: list[str] = Field(default_factory=list)
+
+
 class CanonicalObjectOverrideRequest(BaseModel):
     target_fqn: str | None = None
     target_schema: dict[str, Any] | None = None

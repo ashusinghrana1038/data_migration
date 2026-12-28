@@ -139,6 +139,22 @@ def test_connections(migration_id: str, db: Session = Depends(get_db)) -> dict:
     return DiscoveryService().test_connections(migration)
 
 
+@router.post("/connections/test/source")
+def test_source_connection(migration_id: str, db: Session = Depends(get_db)) -> dict:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    return DiscoveryService().test_source_connection(migration)
+
+
+@router.post("/connections/test/destination")
+def test_destination_connection(migration_id: str, db: Session = Depends(get_db)) -> dict:
+    migration = db.get(Migration, migration_id)
+    if migration is None:
+        raise NotFoundError(f"Migration '{migration_id}' not found.")
+    return DiscoveryService().test_destination_connection(migration)
+
+
 @router.post("/discovery", response_model=ActionAcceptedResponse)
 def run_discovery(migration_id: str, db: Session = Depends(get_db)) -> ActionAcceptedResponse:
     """Run Step 2 Discovery only (captures source & destination snapshots)."""

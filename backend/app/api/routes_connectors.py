@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import os
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.base import get_cloud_adapters
@@ -24,11 +25,124 @@ from backend.app.core.security import (
     SENSITIVE_KEYS,
     protect_config_secrets,
     redact_config,
+    validate_secret_references,
 )
 from backend.app.db.models import ConnectorConnection
 from backend.app.db.session import get_db
 
 router = APIRouter(prefix="/connectors", tags=["Connectors"])
+
+
+class ConnectorSideTestRequest(BaseModel):
+    connection_id: str | None = None
+    connector_type: str | None = None
+    cloud_target: Literal["aws", "azure"] = "azure"
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+def _execute_connector_test(
+    ctype: str,
+    role: str,
+    cloud_target: str,
+    config: dict[str, Any],
+    *,
+    conn: ConnectorConnection | None = None,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    registry = get_connector_registry()
+    registered = registry.list_registered()
+    adapters = get_cloud_adapters(cloud_target)
+    norm_type = ctype.lower()
+
+    instance = None
+    try:
+        if role in {"source", "both"} and norm_type in registered["sources"]:
+            instance = registry.get_source(norm_type)
+        elif role in {"destination", "both"} and norm_type in registered["destinations"]:
+            instance = registry.get_destination(norm_type)
+        elif norm_type in registered["sources"]:
+            instance = registry.get_source(norm_type)
+        elif norm_type in registered["destinations"]:
+            instance = registry.get_destination(norm_type)
+        else:
+            raise ValueError(f"No live driver registered yet for '{norm_type}'.")
+
+        instance.connect(config, adapters.secrets)
+        caps = instance.get_capabilities()
+        if conn is not None and db is not None:
+            conn.last_status = "connected"
+            conn.last_error = None
+            conn.last_tested_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(conn)
+
+        label = conn.name if conn is not None else norm_type
+        payload: dict[str, Any] = {
+            "ok": True,
+            "side": role,
+            "status": "connected",
+            "system": caps.system_name,
+            "message": f"Connected to {caps.system_name}.",
+        }
+        if conn is not None:
+            payload["connector"] = _to_response(conn).model_dump(mode="json")
+        return payload
+    except Exception as exc:
+        if conn is not None and db is not None:
+            conn.last_status = "failed"
+            conn.last_error = str(exc)
+            conn.last_tested_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(conn)
+
+        payload = {
+            "ok": False,
+            "side": role,
+            "status": "failed",
+            "system": norm_type,
+            "message": str(exc),
+        }
+        if conn is not None:
+            payload["connector"] = _to_response(conn).model_dump(mode="json")
+        return payload
+    finally:
+        if instance is not None and hasattr(instance, "close"):
+            try:
+                instance.close()
+            except Exception:
+                pass
+
+
+def _test_connector_side(side: str, payload: ConnectorSideTestRequest, db: Session) -> dict[str, Any]:
+    from backend.app.api.routes_migrations import (
+        _apply_connection_defaults,
+        _merge_saved_connection_config,
+    )
+
+    conn: ConnectorConnection | None = None
+    if payload.connection_id:
+        conn = db.get(ConnectorConnection, payload.connection_id)
+        if conn is None:
+            raise NotFoundError(f"Connector '{payload.connection_id}' not found.")
+        ctype = conn.connector_type.lower()
+        cloud_target = payload.cloud_target or conn.cloud_target
+        effective_cfg = _merge_saved_connection_config(conn.config or {}, payload.config or {})
+        validate_secret_references(effective_cfg, allow_encrypted=True)
+    else:
+        default_type = "snowflake" if side == "source" else "databricks"
+        ctype = (payload.connector_type or default_type).lower().strip()
+        cloud_target = payload.cloud_target
+        effective_cfg = _apply_connection_defaults(ctype, payload.config or {})
+        validate_secret_references(effective_cfg, allow_encrypted=True)
+
+    return _execute_connector_test(
+        ctype,
+        side,
+        cloud_target,
+        effective_cfg,
+        conn=conn,
+        db=db,
+    )
 
 
 def _secret_meta(config: dict[str, Any]) -> tuple[bool, str]:
@@ -169,6 +283,18 @@ def sync_env_connectors(db: Session = Depends(get_db)) -> list[ConnectorResponse
     return [_to_response(r) for r in rows]
 
 
+@router.post("/source/test")
+def test_source_connector(payload: ConnectorSideTestRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Test a saved or ad-hoc source connector configuration."""
+    return _test_connector_side("source", payload, db)
+
+
+@router.post("/destination/test")
+def test_destination_connector(payload: ConnectorSideTestRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Test a saved or ad-hoc destination connector configuration."""
+    return _test_connector_side("destination", payload, db)
+
+
 @router.get("", response_model=list[ConnectorResponse])
 def list_connectors(
     connector_type: str | None = Query(default=None),
@@ -266,57 +392,14 @@ def test_connector(connector_id: str, db: Session = Depends(get_db)) -> dict[str
     if conn is None:
         raise NotFoundError(f"Connector '{connector_id}' not found.")
 
-    registry = get_connector_registry()
-    registered = registry.list_registered()
-    adapters = get_cloud_adapters(conn.cloud_target)
-    ctype = conn.connector_type.lower()
-
-    instance = None
-    try:
-        if conn.role in {"source", "both"} and ctype in registered["sources"]:
-            instance = registry.get_source(ctype)
-        elif conn.role in {"destination", "both"} and ctype in registered["destinations"]:
-            instance = registry.get_destination(ctype)
-        elif ctype in registered["sources"]:
-            instance = registry.get_source(ctype)
-        elif ctype in registered["destinations"]:
-            instance = registry.get_destination(ctype)
-        else:
-            raise ValueError(f"No live driver registered yet for '{ctype}'.")
-
-        instance.connect(conn.config, adapters.secrets)
-        caps = instance.get_capabilities()
-        conn.last_status = "connected"
-        conn.last_error = None
-        conn.last_tested_at = datetime.now(timezone.utc)
-        db.commit()
-        db.refresh(conn)
-        return {
-            "ok": True,
-            "status": "connected",
-            "system": caps.system_name,
-            "message": f"Connected to {caps.system_name} ({conn.name}).",
-            "connector": _to_response(conn).model_dump(mode="json"),
-        }
-    except Exception as exc:
-        conn.last_status = "failed"
-        conn.last_error = str(exc)
-        conn.last_tested_at = datetime.now(timezone.utc)
-        db.commit()
-        db.refresh(conn)
-        return {
-            "ok": False,
-            "status": "failed",
-            "system": ctype,
-            "message": str(exc),
-            "connector": _to_response(conn).model_dump(mode="json"),
-        }
-    finally:
-        if instance is not None and hasattr(instance, "close"):
-            try:
-                instance.close()
-            except Exception:
-                pass
+    return _execute_connector_test(
+        conn.connector_type,
+        conn.role,
+        conn.cloud_target,
+        conn.config or {},
+        conn=conn,
+        db=db,
+    )
 
 
 @router.get("/{connector_id}/databases")
