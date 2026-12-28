@@ -5,268 +5,27 @@ import {
   LuChevronRight,
   LuCircleCheck,
   LuCircleX,
-  LuColumns3,
   LuDownload,
-  LuHash,
   LuPrinter,
   LuShieldAlert,
   LuShieldCheck,
-  LuSigma,
   LuTable2,
 } from 'react-icons/lu';
 import { useUI } from '../../hooks/useUI';
 import { migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
 import { StepEyebrow } from '../../shared/components/StepJourneyChrome';
+import {
+  CheckTypeIcon,
+  ValidationCheckComparison,
+} from '../../shared/components/ValidationCheckComparison';
+import { getCheckMeta } from '../../utils/validationComparison';
 import './ReportPage.css';
-
-const CHECK_META = {
-  row_count: { label: 'Row Count', icon: LuHash, unit: 'rows' },
-  schema: { label: 'Schema Columns', icon: LuColumns3, unit: 'columns' },
-  null_count: { label: 'Null Count Audit', icon: LuShieldCheck },
-  aggregate: { label: 'Aggregate Metrics', icon: LuSigma },
-};
-
-function getCheckMeta(checkType) {
-  const key = (checkType || '').toLowerCase();
-  return (
-    CHECK_META[key] || {
-      label: (checkType || 'Check').replace(/_/g, ' '),
-      icon: LuCheck,
-    }
-  );
-}
-
-/**
- * Safely parses JSON or Python-style dict/list strings (single quotes, None, True, False).
- */
-function parseStructuredValue(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  if (typeof raw === 'object') return raw;
-  if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
-
-  const text = String(raw).trim();
-  if (!text) return null;
-
-  try {
-    return JSON.parse(text);
-  } catch {
-    // Fall through to Python literal normalization
-  }
-
-  let out = '';
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-
-    if (escaped) {
-      out += ch;
-      escaped = false;
-      continue;
-    }
-
-    if (ch === '\\') {
-      out += ch;
-      escaped = true;
-      continue;
-    }
-
-    if (!inDouble && ch === "'") {
-      inSingle = !inSingle;
-      out += '"';
-      continue;
-    }
-
-    if (!inSingle && ch === '"') {
-      inDouble = !inDouble;
-      out += ch;
-      continue;
-    }
-
-    if (inSingle && ch === '"') {
-      out += '\\"';
-      continue;
-    }
-
-    if (!inSingle && !inDouble) {
-      if (text.startsWith('None', i) && !/[A-Za-z0-9_]/.test(text[i - 1] || '') && !/[A-Za-z0-9_]/.test(text[i + 4] || '')) {
-        out += 'null';
-        i += 3;
-        continue;
-      }
-      if (text.startsWith('True', i) && !/[A-Za-z0-9_]/.test(text[i - 1] || '') && !/[A-Za-z0-9_]/.test(text[i + 4] || '')) {
-        out += 'true';
-        i += 3;
-        continue;
-      }
-      if (text.startsWith('False', i) && !/[A-Za-z0-9_]/.test(text[i - 1] || '') && !/[A-Za-z0-9_]/.test(text[i + 5] || '')) {
-        out += 'false';
-        i += 4;
-        continue;
-      }
-    }
-
-    out += ch;
-  }
-
-  try {
-    return JSON.parse(out);
-  } catch {
-    return text;
-  }
-}
-
-function isPlainObject(val) {
-  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
-}
-
-function formatScalar(val, unit) {
-  if (val === null || val === undefined || val === '') return 'Missing / N/A';
-  if (typeof val === 'number' || (/^-?\d+(\.\d+)?$/.test(String(val)) && unit)) {
-    const num = Number(val);
-    const formatted = Number.isFinite(num) ? num.toLocaleString() : String(val);
-    return unit ? `${formatted} ${unit}` : formatted;
-  }
-  return String(val);
-}
 
 function shortTableName(fqn) {
   if (!fqn) return 'Unknown table';
   const parts = String(fqn).split('.');
   return parts[parts.length - 1] || fqn;
-}
-
-function CheckComparisonBody({ check }) {
-  const [showAllCols, setShowAllCols] = useState(false);
-  const checkType = (check.check_type || '').toLowerCase();
-  const meta = getCheckMeta(checkType);
-  const srcParsed = useMemo(() => parseStructuredValue(check.source_value), [check.source_value]);
-  const tgtParsed = useMemo(() => parseStructuredValue(check.target_value), [check.target_value]);
-  const passed = (check.status || '').toUpperCase() === 'PASS';
-
-  const isNestedMetrics =
-    (isPlainObject(srcParsed) && Object.values(srcParsed).some((v) => isPlainObject(v))) ||
-    (isPlainObject(tgtParsed) && Object.values(tgtParsed).some((v) => isPlainObject(v)));
-
-  if (isNestedMetrics) {
-    const cols = Array.from(
-      new Set([
-        ...(isPlainObject(srcParsed) ? Object.keys(srcParsed) : []),
-        ...(isPlainObject(tgtParsed) ? Object.keys(tgtParsed) : []),
-      ]),
-    );
-
-    return (
-      <div className="report-agg-list">
-        {cols.map((col) => {
-          const sObj = isPlainObject(srcParsed?.[col]) ? srcParsed[col] : {};
-          const tObj = isPlainObject(tgtParsed?.[col]) ? tgtParsed[col] : {};
-          const metricKeys = Array.from(new Set([...Object.keys(sObj), ...Object.keys(tObj)]));
-          const colHasDiff = metricKeys.some((k) => String(sObj[k] ?? '') !== String(tObj[k] ?? ''));
-
-          return (
-            <div key={col} className={`report-agg-col ${colHasDiff ? 'is-diff' : ''}`}>
-              <div className="report-agg-col__name">
-                <span>{col}</span>
-                {colHasDiff ? (
-                  <StatusPill variant="error">Mismatch</StatusPill>
-                ) : (
-                  <StatusPill variant="success">Matched</StatusPill>
-                )}
-              </div>
-              <div className="report-agg-metrics">
-                {metricKeys.map((k) => {
-                  const sVal = sObj[k] ?? '—';
-                  const tVal = tObj[k] ?? '—';
-                  const diff = String(sVal) !== String(tVal);
-                  return (
-                    <div key={k} className={`report-agg-metric ${diff ? 'is-diff' : ''}`}>
-                      <div className="report-agg-metric__key">{k}</div>
-                      <div className="report-agg-metric__pair">
-                        {diff ? `${sVal} → ${tVal}` : `${sVal}`}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
-
-  if (isPlainObject(srcParsed) || isPlainObject(tgtParsed)) {
-    const cols = Array.from(
-      new Set([
-        ...(isPlainObject(srcParsed) ? Object.keys(srcParsed) : []),
-        ...(isPlainObject(tgtParsed) ? Object.keys(tgtParsed) : []),
-      ]),
-    ).sort((a, b) => {
-      const aDiff = String(srcParsed?.[a] ?? '') !== String(tgtParsed?.[a] ?? '') ? 0 : 1;
-      const bDiff = String(srcParsed?.[b] ?? '') !== String(tgtParsed?.[b] ?? '') ? 0 : 1;
-      return aDiff - bDiff || a.localeCompare(b);
-    });
-
-    const visibleCols = showAllCols ? cols : cols.slice(0, 6);
-
-    return (
-      <div>
-        <div className="report-kv-grid">
-          {visibleCols.map((col) => {
-            const sVal = srcParsed?.[col];
-            const tVal = tgtParsed?.[col];
-            const diff = String(sVal ?? '') !== String(tVal ?? '');
-            return (
-              <div key={col} className={`report-kv-item ${diff ? 'is-diff' : ''}`}>
-                <div className="report-kv-item__col">
-                  <span>{col}</span>
-                  {diff ? (
-                    <LuCircleX size={13} color="#dc2626" aria-hidden="true" />
-                  ) : (
-                    <LuCircleCheck size={13} color="#059669" aria-hidden="true" />
-                  )}
-                </div>
-                <div className="report-kv-item__vals">
-                  <span>Src: {sVal ?? '—'}</span>
-                  <span>Tgt: {tVal ?? '—'}</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {cols.length > 6 && (
-          <button
-            type="button"
-            className="wp-btn wp-btn--ghost wp-btn--sm"
-            style={{ marginTop: 8 }}
-            onClick={() => setShowAllCols((v) => !v)}
-          >
-            {showAllCols ? 'Show fewer columns' : `Show all ${cols.length} columns`}
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="report-scalar-compare">
-      <div className="report-scalar-box">
-        <div className="report-scalar-box__label">Source</div>
-        <div className="report-scalar-box__val">{formatScalar(srcParsed, meta.unit)}</div>
-      </div>
-      <span className="report-compare-arrow" aria-hidden="true">
-        {passed ? '=' : '≠'}
-      </span>
-      <div className={`report-scalar-box ${!passed ? 'report-scalar-box--mismatch' : ''}`}>
-        <div className="report-scalar-box__label">Target</div>
-        <div className="report-scalar-box__val">{formatScalar(tgtParsed, meta.unit)}</div>
-      </div>
-    </div>
-  );
 }
 
 export function ReportPage({ migration }) {
@@ -675,7 +434,6 @@ export function ReportPage({ migration }) {
                             {tableGroup.checks.map((check, idx) => {
                               const pass = (check.status || '').toUpperCase() === 'PASS';
                               const meta = getCheckMeta(check.check_type);
-                              const CheckIcon = meta.icon;
                               const checkTypeLower = (check.check_type || '').toLowerCase();
                               const isWide = checkTypeLower === 'null_count' || checkTypeLower === 'aggregate';
 
@@ -686,7 +444,7 @@ export function ReportPage({ migration }) {
                                 >
                                   <div className="report-check-tile__head">
                                     <span className="report-check-tile__label">
-                                      <CheckIcon size={15} aria-hidden="true" />
+                                      <CheckTypeIcon checkType={check.check_type} size={15} />
                                       {meta.label}
                                     </span>
                                     <StatusPill variant={pass ? 'success' : 'error'} dot>
@@ -694,7 +452,7 @@ export function ReportPage({ migration }) {
                                     </StatusPill>
                                   </div>
 
-                                  <CheckComparisonBody check={check} />
+                                  <ValidationCheckComparison check={check} />
                                 </div>
                               );
                             })}

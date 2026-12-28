@@ -12,13 +12,11 @@ import { DataQualityRulesPage } from '../pages/MigrationWorkspace/DataQualityRul
 import { DiscoveryPage } from '../pages/MigrationWorkspace/DiscoveryPage';
 import { ExecutionMonitorPage } from '../pages/MigrationWorkspace/ExecutionMonitorPage';
 import { MigrationOverviewPage } from '../pages/MigrationWorkspace/MigrationOverviewPage';
-import {
-  MetadataMigrationPage,
-  ValidationPage,
-} from '../pages/MigrationWorkspace/MigrationTailPages';
+import { MetadataMigrationPage } from '../pages/MigrationWorkspace/MigrationTailPages';
 import { PlanApprovalPage } from '../pages/MigrationWorkspace/PlanApprovalPage';
 import { QuarantinePage } from '../pages/MigrationWorkspace/QuarantinePage';
 import { ReportPage } from '../pages/MigrationWorkspace/ReportPage';
+import { ValidationPage } from '../pages/MigrationWorkspace/ValidationPage';
 import { ConnectorsPage } from '../pages/PlatformPages/ConnectorsPage';
 import { PlatformHealthPage } from '../pages/PlatformPages/PlatformPages';
 import { PrivateRoute } from './PrivateRoute';
