@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 
 const RULE_TYPES = [
   { value: 'NOT_NULL', label: 'NOT_NULL — Reject or warn on null values' },
@@ -235,9 +235,7 @@ export function DataQualityRulesPage({ migration, onNavigate }) {
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 4 OF 9 · DATA QUALITY RULES</span>
-          </div>
+          <StepEyebrow stepNum={4} stepName="DATA QUALITY RULES" migration={migration} />
           <h1 className="wp-page-title">Data Quality Rules</h1>
           <p className="wp-page-subtitle">
             Define column-level validation rules evaluated automatically during PySpark execution.

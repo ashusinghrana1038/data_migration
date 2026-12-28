@@ -3,7 +3,7 @@ import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 function getConfidenceColor(pct) {
@@ -341,9 +341,7 @@ export function AnalysisPage({ migration, onNavigate, onRefresh }) {
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 3 OF 9 · MAPPINGS</span>
-          </div>
+          <StepEyebrow stepNum={3} stepName="MAPPINGS" migration={migration} />
           <h1 className="wp-page-title">Mappings</h1>
           <p className="wp-page-subtitle">
             Map source tables and columns to destination tables using the AutoMapper AI agent.

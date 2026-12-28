@@ -1,4 +1,37 @@
 import { useState } from 'react';
+import { LuArrowRight } from 'react-icons/lu';
+import { StatusPill } from './StatusPill';
+
+const EYEBROW_PILL_STYLE = {
+  fontSize: '0.6875rem',
+  padding: '1px 8px',
+  textTransform: 'none',
+  letterSpacing: '0.01em',
+};
+
+export function StepEyebrow({ stepNum, stepName, migration, totalSteps = 9 }) {
+  return (
+    <div className="wp-eyebrow">
+      <span>STEP {stepNum} OF {totalSteps}</span>
+      <span>·</span>
+      <span>{stepName}</span>
+      {migration?.source && migration?.destination && (
+        <>
+          <span>·</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <StatusPill variant="info" style={EYEBROW_PILL_STYLE}>
+              {migration.source}
+            </StatusPill>
+            <LuArrowRight size={13} aria-hidden="true" />
+            <StatusPill variant="purple" style={EYEBROW_PILL_STYLE}>
+              {migration.destination}
+            </StatusPill>
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
 
 export function StepGuideBanner({ stepLabel, prerequisites, nextAction, children }) {
   const [open, setOpen] = useState(false);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 export function QuarantinePage({ migration, onNavigate, onRefresh }) {
@@ -10,6 +10,7 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
   const [statusFilter, setStatusFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   const { enqueueSnackbar } = useUI();
 
   const migrationId = migration?.id;
@@ -96,13 +97,61 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
     }
   };
 
+  const handleBulkDecision = async (nextStatus) => {
+    if (totals.heldCount === 0 || isBulkUpdating || updatingId !== null) return;
+    setIsBulkUpdating(true);
+    try {
+      const res = await migrationApi.bulkDecideQuarantineRecords(migration.id, nextStatus);
+      const updatedMap = new Map((res?.records || []).map((item) => [item.id, item]));
+      if (updatedMap.size > 0) {
+        setRecords((prev) =>
+          prev.map((r) => {
+            const match = updatedMap.get(r.id);
+            return match ? { ...r, ...match } : r;
+          }),
+        );
+      }
+
+      const updatedCount = res?.updated_count ?? updatedMap.size;
+      const failedCount = res?.failed_count ?? 0;
+      const loadedCount = res?.loaded_count ?? 0;
+
+      if (failedCount > 0) {
+        const firstErr = res?.errors?.[0]?.error;
+        enqueueSnackbar(
+          `Updated ${updatedCount} batch(es), ${failedCount} failed${firstErr ? `: ${firstErr}` : '.'}`,
+          { variant: 'warning' },
+        );
+      } else if (updatedCount === 0) {
+        enqueueSnackbar('No held quarantine batches to update.', { variant: 'info' });
+      } else if (nextStatus === 'PROMOTED') {
+        enqueueSnackbar(
+          loadedCount > 0
+            ? `Promoted all (${updatedCount}) batches and loaded ${loadedCount} into target.`
+            : `Promoted all (${updatedCount}) quarantine batches.`,
+          { variant: 'success' },
+        );
+      } else {
+        enqueueSnackbar(`Discarded all (${updatedCount}) held quarantine batches.`, {
+          variant: 'info',
+        });
+      }
+
+      if (onRefresh) await onRefresh();
+    } catch (err) {
+      enqueueSnackbar(formatApiError(err, 'Failed to update quarantine batches.'), {
+        variant: 'error',
+      });
+    } finally {
+      setIsBulkUpdating(false);
+    }
+  };
+
   return (
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 7 OF 9 · QUARANTINE</span>
-          </div>
+          <StepEyebrow stepNum={7} stepName="QUARANTINE" migration={migration} />
           <h1 className="wp-page-title">Quarantine</h1>
           <p className="wp-page-subtitle">
             Inspect rows isolated by Data Quality Rules during execution and promote or discard held batches.
@@ -179,13 +228,31 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
               </button>
             ))}
           </div>
-          <input
-            className="wp-input"
-            style={{ width: 220, height: 32, fontSize: '0.8rem' }}
-            placeholder="Filter by table or URI..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              className="wp-input"
+              style={{ width: 220, height: 32, fontSize: '0.8rem' }}
+              placeholder="Filter by table or URI..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button
+              type="button"
+              className="wp-btn wp-btn--primary wp-btn--sm"
+              disabled={totals.heldCount === 0 || isBulkUpdating || updatingId !== null}
+              onClick={() => handleBulkDecision('PROMOTED')}
+            >
+              Promote all{totals.heldCount > 0 ? ` (${totals.heldCount})` : ''}
+            </button>
+            <button
+              type="button"
+              className="wp-btn wp-btn--danger wp-btn--sm"
+              disabled={totals.heldCount === 0 || isBulkUpdating || updatingId !== null}
+              onClick={() => handleBulkDecision('DISCARDED')}
+            >
+              Discard all{totals.heldCount > 0 ? ` (${totals.heldCount})` : ''}
+            </button>
+          </div>
         </div>
 
         <div className="wp-table-wrap">
@@ -215,7 +282,7 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
                 filteredRecords.map((rec) => {
                   const statusUpper = (rec.status || '').toUpperCase();
                   const isHeld = statusUpper === 'HELD';
-                  const isBusy = updatingId === rec.id;
+                  const isBusy = updatingId === rec.id || isBulkUpdating;
 
                   return (
                     <tr key={rec.id}>
@@ -265,14 +332,7 @@ export function QuarantinePage({ migration, onNavigate, onRefresh }) {
                           >
                             Promote &amp; Load
                           </button>
-                          <button
-                            type="button"
-                            className="wp-btn wp-btn--secondary wp-btn--sm"
-                            disabled={!isHeld || isBusy}
-                            onClick={() => handleDecision(rec, 'REPROCESS')}
-                          >
-                            Reprocess
-                          </button>
+
                           <button
                             type="button"
                             className="wp-btn wp-btn--danger wp-btn--sm"

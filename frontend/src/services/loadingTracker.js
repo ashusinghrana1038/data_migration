@@ -17,6 +17,12 @@ export function getRequestLoadingMessage(config) {
   if (url.includes('/health')) return 'Checking platform health...';
   if (url.includes('/connectors/env-secrets')) return 'Loading environment secrets...';
   if (url.includes('/connectors/sync-env')) return 'Syncing .env connectors...';
+  if (url.includes('/connectors/source/test') || url.includes('/connections/test/source')) {
+    return 'Connecting source connector...';
+  }
+  if (url.includes('/connectors/destination/test') || url.includes('/connections/test/destination')) {
+    return 'Connecting target connector...';
+  }
   if (/\/connectors\/[^/]+\/test/.test(url)) return 'Testing connector...';
   if (url.includes('/connectors')) {
     if (method === 'post') return 'Saving connector...';
@@ -36,6 +42,7 @@ export function getRequestLoadingMessage(config) {
     if (method === 'delete') return 'Deleting data quality rule...';
     return 'Loading data quality rules...';
   }
+  if (url.includes('/quarantine/bulk-decision')) return 'Updating all quarantine batches...';
   if (url.includes('/quarantine')) {
     return method === 'post' ? 'Updating quarantine batch...' : 'Loading quarantine records...';
   }

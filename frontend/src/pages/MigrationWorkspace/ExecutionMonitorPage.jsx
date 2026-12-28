@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { mapBackendStepToUiStep } from '../../utils/migrationMapper';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
@@ -229,17 +229,12 @@ export function ExecutionMonitorPage({ migration, initialTab = 'monitor', onNavi
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 6 OF 9 · EXECUTION MONITOR</span>
-          </div>
+          <StepEyebrow stepNum={6} stepName="EXECUTION MONITOR" migration={migration} />
           <h1 className="wp-page-title">{migration.name}</h1>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 }}>
             <StatusPill variant={getMigrationStatusVariant(liveStatus)} dot>
               {liveStatus}
             </StatusPill>
-            <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
-              Step {uiStep} of 9 · {migration.pathway}
-            </span>
           </div>
         </div>
         <div className="wp-header-actions">

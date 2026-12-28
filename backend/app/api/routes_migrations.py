@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.app.api.schemas import (
     MigrationCreateRequest,
     MigrationResponse,
     MigrationUpdateRequest,
+    PaginatedMigrationsResponse,
 )
 from backend.app.config import get_settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
@@ -136,10 +138,96 @@ def create_migration(payload: MigrationCreateRequest, db: Session = Depends(get_
     return _to_response(migration)
 
 
-@router.get("", response_model=list[MigrationResponse])
-def list_migrations(db: Session = Depends(get_db)) -> list[MigrationResponse]:
-    rows = db.query(Migration).order_by(Migration.created_at.desc()).all()
-    return [_to_response(r) for r in rows]
+@router.get("", response_model=list[MigrationResponse] | PaginatedMigrationsResponse)
+def list_migrations(
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
+    status_filter: str | None = Query(default=None, alias="status"),
+    pathway: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[MigrationResponse] | PaginatedMigrationsResponse:
+    order_clauses = (
+        func.coalesce(Migration.updated_at, Migration.created_at).desc(),
+        Migration.created_at.desc(),
+    )
+
+    if page is None:
+        rows = db.query(Migration).order_by(*order_clauses).all()
+        return [_to_response(r) for r in rows]
+
+    status_rows = db.query(Migration.status, func.count(Migration.id)).group_by(Migration.status).all()
+    status_counts = {str(st or "").upper(): int(cnt) for st, cnt in status_rows}
+    counts = {
+        "All": sum(status_counts.values()),
+        "Running": status_counts.get("RUNNING", 0) + status_counts.get("VALIDATING", 0),
+        "Needs approval": status_counts.get("PLANNING", 0),
+        "Failed": status_counts.get("FAILED", 0) + status_counts.get("CANCELLED", 0),
+        "Completed": status_counts.get("COMPLETED", 0),
+    }
+
+    pathway_rows = (
+        db.query(Migration.source_type, Migration.destination_type)
+        .distinct()
+        .order_by(Migration.source_type.asc(), Migration.destination_type.asc())
+        .all()
+    )
+    pathways = [f"{src}->{dst}" for src, dst in pathway_rows]
+
+    query = db.query(Migration)
+
+    if status_filter and status_filter != "All":
+        if status_filter == "Running":
+            query = query.filter(Migration.status.in_(["RUNNING", "VALIDATING"]))
+        elif status_filter == "Needs approval":
+            query = query.filter(Migration.status == "PLANNING")
+        elif status_filter == "Failed":
+            query = query.filter(Migration.status.in_(["FAILED", "CANCELLED"]))
+        elif status_filter == "Completed":
+            query = query.filter(Migration.status == "COMPLETED")
+        else:
+            query = query.filter(func.upper(Migration.status) == status_filter.strip().upper())
+
+    if pathway and pathway != "All pathways":
+        normalized_pathway = pathway.replace("→", "->")
+        if "->" in normalized_pathway:
+            src_part, dst_part = [p.strip().lower() for p in normalized_pathway.split("->", 1)]
+            if src_part and dst_part:
+                query = query.filter(
+                    func.lower(Migration.source_type) == src_part,
+                    func.lower(Migration.destination_type) == dst_part,
+                )
+
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(Migration.id).like(term),
+                func.lower(Migration.name).like(term),
+                func.lower(Migration.source_type).like(term),
+                func.lower(Migration.destination_type).like(term),
+            )
+        )
+
+    total = query.count()
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    effective_page = min(page, total_pages)
+
+    rows = (
+        query.order_by(*order_clauses)
+        .offset((effective_page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return PaginatedMigrationsResponse(
+        items=[_to_response(r) for r in rows],
+        total=total,
+        page=effective_page,
+        page_size=page_size,
+        total_pages=total_pages,
+        counts=counts,
+        pathways=pathways,
+    )
 
 
 @router.get("/{migration_id}", response_model=MigrationResponse)

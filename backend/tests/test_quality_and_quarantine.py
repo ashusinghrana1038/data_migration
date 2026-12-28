@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from backend.app.db.models import CanonicalObject, Migration
+from backend.app.db.models import CanonicalObject, Migration, QuarantineRecord
 from backend.app.db.session import get_session_factory
 
 
@@ -71,3 +71,62 @@ def test_quality_rules_and_quarantine_apis(test_client: TestClient) -> None:
     assert sug_resp.status_code == 200
     assert "suggested_count" in sug_resp.json()
     assert "rules" in sug_resp.json()
+
+    # 6. Bulk discard & promote quarantine records
+    with factory() as db:
+        db.add_all(
+            [
+                QuarantineRecord(
+                    id="q-bulk-1",
+                    migration_id="mig-dq-1",
+                    table_fqn="DB.APP.CUSTOMERS",
+                    rows_read=10,
+                    good_rows=8,
+                    bad_rows=2,
+                    quarantine_uri="",
+                    status="HELD",
+                ),
+                QuarantineRecord(
+                    id="q-bulk-2",
+                    migration_id="mig-dq-1",
+                    table_fqn="DB.APP.ORDERS",
+                    rows_read=5,
+                    good_rows=4,
+                    bad_rows=1,
+                    quarantine_uri="",
+                    status="HELD",
+                ),
+            ]
+        )
+        db.commit()
+
+    promote_all_resp = test_client.post(
+        "/api/v1/migrations/mig-dq-1/quarantine/bulk-decision",
+        json={"status": "PROMOTED"},
+    )
+    assert promote_all_resp.status_code == 200
+    assert promote_all_resp.json()["updated_count"] == 2
+    assert promote_all_resp.json()["failed_count"] == 0
+
+    with factory() as db:
+        db.add(
+            QuarantineRecord(
+                id="q-bulk-3",
+                migration_id="mig-dq-1",
+                table_fqn="DB.APP.CUSTOMERS",
+                rows_read=3,
+                good_rows=2,
+                bad_rows=1,
+                quarantine_uri="",
+                status="HELD",
+            )
+        )
+        db.commit()
+
+    discard_all_resp = test_client.post(
+        "/api/v1/migrations/mig-dq-1/quarantine/bulk-decision",
+        json={"status": "DISCARDED"},
+    )
+    assert discard_all_resp.status_code == 200
+    assert discard_all_resp.json()["updated_count"] == 1
+    assert discard_all_resp.json()["records"][0]["status"] == "DISCARDED"

@@ -135,9 +135,14 @@ export function MigrationProvider({ children }) {
   const handleMigrationUpdated = useCallback((updatedBackendMigration) => {
     const mapped = mapBackendMigrationToUi(updatedBackendMigration);
     setMigrations((prev) => {
-      const exists = prev.some((m) => m.id === mapped.id);
-      if (!exists) return [mapped, ...prev];
-      return prev.map((m) => (m.id === mapped.id ? mapped : m));
+      const next = prev.some((m) => m.id === mapped.id)
+        ? prev.map((m) => (m.id === mapped.id ? mapped : m))
+        : [mapped, ...prev];
+      return [...next].sort((a, b) => {
+        const aTime = new Date(a.updated_at || a.created_at || 0).getTime();
+        const bTime = new Date(b.updated_at || b.created_at || 0).getTime();
+        return bTime - aTime;
+      });
     });
   }, []);
 

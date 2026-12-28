@@ -36,6 +36,11 @@ class QuarantinePromoteRequest(BaseModel):
     status: str = "PROMOTED"  # PROMOTED, ACCEPT, REPROCESS, DISCARD, DISCARDED
 
 
+class QuarantineBulkDecisionRequest(BaseModel):
+    status: str = "PROMOTED"
+    record_ids: list[str] | None = None
+
+
 @router.get("/quality/rules")
 def list_quality_rules(migration_id: str, db: Session = Depends(get_db)) -> list[dict]:
     return _quality_service.list_rules(migration_id, db)
@@ -91,6 +96,17 @@ def delete_quality_rule(migration_id: str, rule_id: str, db: Session = Depends(g
 @router.get("/quarantine")
 def list_quarantine_records(migration_id: str, db: Session = Depends(get_db)) -> list[dict]:
     return _quality_service.list_quarantine(migration_id, db)
+
+
+@router.post("/quarantine/bulk-decision")
+def bulk_decide_quarantine_records(
+    migration_id: str,
+    payload: QuarantineBulkDecisionRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    return _quality_service.decide_all_quarantine(
+        migration_id, payload.status, db, record_ids=payload.record_ids
+    )
 
 
 @router.post("/quarantine/{record_id}/promote")

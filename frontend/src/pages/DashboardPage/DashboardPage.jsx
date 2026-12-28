@@ -132,7 +132,7 @@ export function DashboardPage({
                       </td>
                     </tr>
                   ) : (
-                    migrations.slice(0, 6).map((m) => (
+                    migrations.slice(0, 5).map((m) => (
                       <tr
                         key={m.id}
                         className="is-clickable"

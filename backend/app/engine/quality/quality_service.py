@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.connectors.registry import get_connector_registry
@@ -393,6 +394,35 @@ class QualityService:
                 pass
         return False
 
+    @staticmethod
+    def _normalize_decision_action(decision: str) -> str:
+        action = (decision or "").strip().upper()
+        if action not in {"PROMOTED", "ACCEPT", "REPROCESS", "DISCARD", "DISCARDED"}:
+            raise ValidationError(f"Unsupported quarantine decision '{decision}'.")
+        return action
+
+    def _apply_quarantine_decision(
+        self,
+        migration: Migration,
+        rec: QuarantineRecord,
+        action: str,
+        db: Session,
+    ) -> dict[str, Any]:
+        loaded_to_target = False
+        if action in {"PROMOTED", "ACCEPT"}:
+            loaded_to_target = self._promote_from_quarantine_uri(migration, rec, db)
+            rec.status = "PROMOTED"
+        elif action == "REPROCESS":
+            rec.status = "REPROCESSED"
+        else:
+            rec.status = "DISCARDED"
+        return {
+            "id": rec.id,
+            "table_fqn": rec.table_fqn,
+            "status": rec.status,
+            "loaded_to_target": loaded_to_target,
+        }
+
     def decide_quarantine(
         self,
         migration_id: str,
@@ -409,24 +439,52 @@ class QualityService:
         if rec is None:
             raise NotFoundError(f"Quarantine record '{record_id}' not found.")
 
-        action = (decision or "").strip().upper()
-        if action not in {"PROMOTED", "ACCEPT", "REPROCESS", "DISCARD", "DISCARDED"}:
-            raise ValidationError(f"Unsupported quarantine decision '{decision}'.")
-
-        loaded_to_target = False
-        if action in {"PROMOTED", "ACCEPT"}:
-            loaded_to_target = self._promote_from_quarantine_uri(migration, rec, db)
-            rec.status = "PROMOTED"
-        elif action == "REPROCESS":
-            rec.status = "REPROCESSED"
-        else:
-            rec.status = "DISCARDED"
-
+        action = self._normalize_decision_action(decision)
+        result = self._apply_quarantine_decision(migration, rec, action, db)
         db.commit()
         db.refresh(rec)
+        return result
+
+    def decide_all_quarantine(
+        self,
+        migration_id: str,
+        decision: str,
+        db: Session,
+        record_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        migration = self._require_migration(migration_id, db)
+        action = self._normalize_decision_action(decision)
+
+        query = db.query(QuarantineRecord).filter(
+            QuarantineRecord.migration_id == migration_id,
+            func.upper(QuarantineRecord.status) == "HELD",
+        )
+        if record_ids:
+            query = query.filter(QuarantineRecord.id.in_(record_ids))
+        records = query.order_by(QuarantineRecord.created_at.desc()).all()
+
+        updated: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for rec in records:
+            try:
+                res = self._apply_quarantine_decision(migration, rec, action, db)
+                updated.append(res)
+            except Exception as exc:
+                errors.append(
+                    {
+                        "id": rec.id,
+                        "table_fqn": rec.table_fqn,
+                        "error": getattr(exc, "message", None) or str(exc),
+                    }
+                )
+
+        if updated:
+            db.commit()
+
         return {
-            "id": rec.id,
-            "table_fqn": rec.table_fqn,
-            "status": rec.status,
-            "loaded_to_target": loaded_to_target,
+            "updated_count": len(updated),
+            "loaded_count": sum(1 for item in updated if item["loaded_to_target"]),
+            "failed_count": len(errors),
+            "records": updated,
+            "errors": errors,
         }

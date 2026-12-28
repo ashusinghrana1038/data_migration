@@ -17,26 +17,35 @@ class DiscoveryService:
     def __init__(self, registry: ConnectorRegistry | None = None) -> None:
         self.registry = registry or get_connector_registry()
 
+    def _test_side(self, side: str, system_type: str, config: dict[str, Any], cloud_target: str) -> dict[str, Any]:
+        adapters = get_cloud_adapters(cloud_target)
+        connector = (
+            self.registry.get_source(system_type)
+            if side == "source"
+            else self.registry.get_destination(system_type)
+        )
+        try:
+            connector.connect(config, adapters.secrets)
+            caps = connector.get_capabilities()
+            return {"system": caps.system_name, "status": "connected", "ok": True}
+        finally:
+            connector.close()
+
+    def test_source_connection(self, migration: Migration) -> dict[str, Any]:
+        result = self._test_side("source", migration.source_type, migration.source_config, migration.cloud_target)
+        return {"migration_id": migration.id, "side": "source", **result}
+
+    def test_destination_connection(self, migration: Migration) -> dict[str, Any]:
+        result = self._test_side("destination", migration.destination_type, migration.destination_config, migration.cloud_target)
+        return {"migration_id": migration.id, "side": "destination", **result}
+
     def test_connections(self, migration: Migration) -> dict[str, Any]:
-        adapters = get_cloud_adapters(migration.cloud_target)
-        src = self.registry.get_source(migration.source_type)
-        dst = self.registry.get_destination(migration.destination_type)
-        try:
-            src.connect(migration.source_config, adapters.secrets)
-            src_caps = src.get_capabilities()
-        finally:
-            src.close()
-
-        try:
-            dst.connect(migration.destination_config, adapters.secrets)
-            dst_caps = dst.get_capabilities()
-        finally:
-            dst.close()
-
+        src = self._test_side("source", migration.source_type, migration.source_config, migration.cloud_target)
+        dst = self._test_side("destination", migration.destination_type, migration.destination_config, migration.cloud_target)
         return {
             "migration_id": migration.id,
-            "source": {"system": src_caps.system_name, "status": "connected"},
-            "destination": {"system": dst_caps.system_name, "status": "connected"},
+            "source": {"system": src["system"], "status": src["status"]},
+            "destination": {"system": dst["system"], "status": dst["status"]},
         }
 
     def run_discovery(self, migration: Migration, db: Session) -> dict[str, Any]:

@@ -213,3 +213,26 @@ def test_connector_live_test_endpoint(test_client, monkeypatch) -> None:
     assert body["status"] == "connected"
     assert body["connector"]["last_status"] == "connected"
     assert body["connector"]["last_tested_at"] is not None
+
+    # Individual source & destination connector test endpoints (saved + manual)
+    src_resp = test_client.post(
+        "/api/v1/connectors/source/test",
+        json={"connection_id": cid, "cloud_target": "azure", "config": {}},
+    )
+    assert src_resp.status_code == 200
+    assert src_resp.json()["ok"] is True
+    assert src_resp.json()["side"] == "source"
+    assert src_resp.json()["status"] == "connected"
+
+    dst_resp = test_client.post(
+        "/api/v1/connectors/destination/test",
+        json={
+            "connector_type": "databricks",
+            "cloud_target": "azure",
+            "config": {"host": "https://dbx.example.net", "token": "env:DATABRICKS_TOKEN"},
+        },
+    )
+    assert dst_resp.status_code == 200
+    assert dst_resp.json()["ok"] is True
+    assert dst_resp.json()["side"] == "destination"
+    assert dst_resp.json()["status"] == "connected"

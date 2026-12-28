@@ -3,7 +3,7 @@ import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { BouncingLoader } from '../../shared/components/BouncingLoader';
 import { StatusPill } from '../../shared/components/StatusPill';
-import { JourneyFooter, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
+import { JourneyFooter, StepEyebrow, StepGuideBanner } from '../../shared/components/StepJourneyChrome';
 import { DependencyGraphView } from './DependencyGraphView';
 
 function getTableKey(table) {
@@ -162,9 +162,7 @@ export function DiscoveryPage({ migration, initialTab = 'run', onNavigate, onRef
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 2 OF 9 · DISCOVERY</span>
-          </div>
+          <StepEyebrow stepNum={2} stepName="DISCOVERY" migration={migration} />
           <h1 className="wp-page-title">{tab === 'run' ? 'Discovery' : 'Catalog explorer'}</h1>
           <p className="wp-page-subtitle">
             Connectors read metadata from both systems and store it as discovery snapshots. No data rows are read.

@@ -17,6 +17,7 @@ import {
 import { useUI } from '../../hooks/useUI';
 import { migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
+import { StepEyebrow } from '../../shared/components/StepJourneyChrome';
 import './ReportPage.css';
 
 const CHECK_META = {
@@ -407,9 +408,11 @@ export function ReportPage({ migration }) {
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 9 OF 9 · MIGRATION COMPLETION AND REPORTING</span>
-          </div>
+          <StepEyebrow
+            stepNum={9}
+            stepName="MIGRATION COMPLETION AND REPORTING"
+            migration={migration}
+          />
           <h1 className="wp-page-title">Migration completion report</h1>
           <p className="wp-page-subtitle">
             Executive summary, per-table validation audit, and operational exceptions.

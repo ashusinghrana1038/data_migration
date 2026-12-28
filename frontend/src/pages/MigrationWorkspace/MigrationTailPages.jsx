@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useUI } from '../../hooks/useUI';
 import { formatApiError, migrationApi } from '../../services/migrationApi';
 import { StatusPill } from '../../shared/components/StatusPill';
+import { StepEyebrow } from '../../shared/components/StepJourneyChrome';
 import { getMigrationStatusVariant } from '../../utils/statusVariant';
 
 export function MetadataMigrationPage({ migration, onNavigate }) {
@@ -141,9 +142,7 @@ export function ValidationPage({ migration, onNavigate, onRefresh }) {
     <div className="wp-page">
       <div className="wp-page-header">
         <div>
-          <div className="wp-eyebrow">
-            <span>STEP 8 OF 9 · DATA VALIDATION</span>
-          </div>
+          <StepEyebrow stepNum={8} stepName="DATA VALIDATION" migration={migration} />
           <h1 className="wp-page-title">Validation</h1>
           <p className="wp-page-subtitle">
             Deterministic source-vs-target checks.
